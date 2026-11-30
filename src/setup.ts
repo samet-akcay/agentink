@@ -57,9 +57,11 @@ export function buildMcpSnippet(
     return JSON.stringify(
       {
         mcp: {
-          agentink: {
-            type: "local",
-            command,
+          servers: {
+            agentink: {
+              type: "local",
+              command,
+            },
           },
         },
       },

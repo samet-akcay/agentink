@@ -106,6 +106,19 @@ describe("agent setup installer", () => {
         expect(fs.readFileSync(r.skillPath, "utf8")).toContain("name: agentink");
         expect(r.mcpSnippet).toContain("agentink");
       }
+
+      const opencode = results.find((r) => r.target === "opencode");
+      expect(opencode).toBeDefined();
+      expect(JSON.parse(opencode!.mcpSnippet)).toEqual({
+        mcp: {
+          servers: {
+            agentink: {
+              type: "local",
+              command: ["npx", "-y", "agentink", "mcp"],
+            },
+          },
+        },
+      });
     } finally {
       fs.rmSync(tmpProject, { recursive: true, force: true });
     }

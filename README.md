@@ -42,19 +42,23 @@ npx agentink config --transport local --local-dir ~/Dropbox/AgentInk
 ### 2. Connect your coding agent (Skill + MCP)
 ```bash
 npx agentink setup opencode   # or: claude | codex | all
+npx agentink setup opencode --project .  # install the skill in this repo only
 ```
-Installs `SKILL.md` (encoding the **Digest → Confirm → Act** loop) and prints the MCP snippet:
+Installs `SKILL.md` (encoding the **Digest → Confirm → Act** loop) and prints an MCP config snippet to add to OpenCode. With `--project .`, the skill goes under `.opencode/skills/agentink/`; add the MCP entry to `.opencode/opencode.json` for project-local use.
 
 <details>
 <summary>MCP config snippets (OpenCode / Claude Code / Codex)</summary>
 
-**OpenCode** (`~/.config/opencode/opencode.json`)
+**OpenCode V2** (`~/.config/opencode/opencode.json`, or `.opencode/opencode.json` for a project-local server)
 ```json
 {
+  "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "agentink": {
-      "type": "local",
-      "command": ["npx", "-y", "agentink", "mcp"]
+    "servers": {
+      "agentink": {
+        "type": "local",
+        "command": ["npx", "-y", "agentink", "mcp"]
+      }
     }
   }
 }
