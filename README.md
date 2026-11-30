@@ -16,7 +16,7 @@ Send a proposal to your reMarkable. Mark it up. Let your coding agent read the r
 **Digest read from the marked-up page:**
 ```text
 Verdict: Revise with notes
-§1 Architecture — circled “In-Memory Token Bucket”; note: “Revisit this.”
+§1 Architecture — circled “In-Memory Token Bucket”; note: “Revisit this!”
 §2 Proposed Strategy — changed 100 to 500 req/min.
 Enterprise keys — “soft cap + Slack alert.”
 ```
