@@ -1,24 +1,24 @@
 # AgentInk
 
-**Pen-and-paper design review for AI coding agents.**
+**Paper in the loop. Agents in the loop.**
 
-Send Markdown specs, RFCs, and Mermaid diagrams to your **reMarkable** (or any tablet) — redline them with a pen away from your screen — pull your handwritten annotations back for **OpenCode**, **Claude Code**, **Codex**, or **Cursor** to read visually and act on.
+Send a proposal to your reMarkable. Mark it up. Let your coding agent read the redlines.
 
 ---
 
-## Real Round-Trip Demo (reMarkable Paper Pro)
+## Real review — reMarkable Paper Pro
 
-| 1. `agentink send proposal.md` | 2. Mark up with Marker → `agentink pull` |
+| Before · proposal sent to the tablet | After · marked up and pulled back |
 | :---: | :---: |
-| <img src="docs/assets/review-packet-cover.png" alt="AgentInk Review Packet on reMarkable Paper Pro" width="380" /> | <img src="docs/assets/paper-pro-redlines.png" alt="Handwritten Paper Pro redlines composited back by AgentInk" width="380" /> |
-| Exact panel dimensions (`509×679pt`), 30% dotted Cornell margin, Verdict checkboxes, auto-numbered `§` sections, Mermaid diagrams. | Raw v6 `.rm` ink strokes & highlights composited back onto the PDF and exported as PNGs for multimodal agents. |
+| <img src="docs/assets/rate-limiter-rfc-before.png" alt="API rate limiter RFC before review on a reMarkable Paper Pro" width="380" /> | <img src="docs/assets/rate-limiter-rfc-annotated.png" alt="Same RFC after handwritten redlines on the reMarkable Paper Pro" width="380" /> |
+| One-page RFC with architecture diagram, decision, risk, and open question. | Same page, with the user's redlines composited back from the tablet. |
 
-**3. What the agent reads straight from page 4 above:**
+**Digest read from the marked-up page:**
 ```text
-Review Digest — AgentInk Architecture Proposal (p. 4)
-• Q2 (Packaging): "Ship both together." → Ship MCP server + SKILL.md together.
-• Q3 (Color coding — bracketed to margin): "This should be optional. Both should be possible w/ & w/o color."
-• Q4 (Confirmation — arrow to ④): "What would be the most elegant approach?" → Digest first, confirm before code edits.
+Verdict: Revise with notes
+§1 Architecture — circled “In-Memory Token Bucket”; note: “Revisit this.”
+§2 Proposed Strategy — changed 100 to 500 req/min.
+Enterprise keys — “soft cap + Slack alert.”
 ```
 
 ---
