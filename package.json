@@ -1,0 +1,62 @@
+{
+  "name": "agentink",
+  "version": "0.3.0",
+  "description": "Paper-in-the-loop design review for AI coding agents — push formatted review packets to reMarkable (or any tablet) and pull handwritten markup back.",
+  "type": "module",
+  "bin": {
+    "agentink": "./dist/cli.js"
+  },
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx src/cli.ts",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "keywords": [
+    "remarkable",
+    "e-ink",
+    "ai-agents",
+    "design-review",
+    "mcp",
+    "opencode",
+    "claude-code",
+    "codex",
+    "handwriting",
+    "pdf"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/samet-akcay/agentink.git"
+  },
+  "homepage": "https://github.com/samet-akcay/agentink#readme",
+  "bugs": {
+    "url": "https://github.com/samet-akcay/agentink/issues"
+  },
+  "dependencies": {
+    "commander": "^15.1.0",
+    "marked": "^18.3.0",
+    "mermaid": "^12.4.0",
+    "pdf-lib": "^1.17.1",
+    "rmapi-js": "^14.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.3"
+  }
+}

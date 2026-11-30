@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.agentink/
+.agentink-*/
+*.token
+.DS_Store
+.env
+.env.*
