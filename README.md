@@ -12,9 +12,9 @@ Markdown → tablet-calibrated PDF → reMarkable → stylus redlines → back t
 ![Node ≥ 22](https://img.shields.io/badge/node-%E2%89%A522-339933?logo=node.js&logoColor=white)
 
 <!-- HERO: replace this GIF with the real tablet video once recorded (see docs/demo/README.md) -->
-<img src="docs/assets/agentink-loop.gif" alt="agentink send --wait pushes an RFC to a reMarkable Paper Pro; the page is marked up with a stylus, tapping the star sends it back, and the terminal pulls the handwritten redlines automatically" width="860" />
+<img src="docs/assets/agentink-loop.gif" alt="agentink send --wait pushes an RFC to a reMarkable Paper Pro; the page is marked up with a stylus, tagging it &quot;agent&quot; sends it back, and the terminal pulls the handwritten redlines automatically" width="860" />
 
-<sub>Animated walkthrough · terminal text from agentink v0.5.0 · real redlines from a reMarkable Paper Pro</sub>
+<sub>Animated walkthrough · terminal text from agentink v0.5.1 · real redlines from a reMarkable Paper Pro</sub>
 
 </div>
 
@@ -28,7 +28,7 @@ AI agents write a lot of plans, RFCs and specs, and long documents on a laptop s
 flowchart LR
   A["spec.md<br/>(you or your agent)"] -->|agentink send| B["Styled PDF<br/>on your tablet"]
   B -->|stylus| C["Redlines<br/>& margin notes"]
-  C -->|"tap ★ on the tablet"| D["Annotated PDF + PNGs<br/>in your repo"]
+  C -->|"tag it: agent"| D["Annotated PDF + PNGs<br/>in your repo"]
   D -->|SKILL.md| E["Agent digests,<br/>confirms, revises"]
   E -.-> A
 ```
@@ -93,7 +93,7 @@ agentink send docs/design-proposal.md --wait --open   # push, then wait…
 #   … review on the tablet, then add tag "agent" …    # → pulled automatically: PDF + page PNGs
 ```
 
-The `agent` tag (inside any open document or page) is your 1-tap "send back" button: stock firmware, no tablet mods. Once the pull is done, AgentInk clears the tag as a delivery receipt on your tablet. Prefer Star (★) or another tag? Pass `--on star` or set it permanently with `agentink config --trigger star`. To pick up anything tagged while you're away, keep a watcher running:
+The `agent` tag is your "send back" button, and you add it without leaving the page: **Document settings → Tags → `agent`**. It works as a document tag or a page tag, on stock firmware with no tablet mods. The first time, create it with **+ New tag**. Once the pull is done, AgentInk clears the tag as a delivery receipt on your tablet. Prefer Star (★) or a different tag? Pass `--on star` or `--on tag:<name>`, or make it the default with `agentink config --trigger star`. To pick up anything tagged while you're away, keep a watcher running:
 
 ```bash
 agentink watch --notify                               # auto-pull every doc tagged "agent" in /AgentInk

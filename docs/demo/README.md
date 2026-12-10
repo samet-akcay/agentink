@@ -4,7 +4,7 @@ Everything in [`docs/assets/`](../assets) that moves can be regenerated from thi
 
 | Asset | Made by | Notes |
 | :--- | :--- | :--- |
-| `agentink-loop.gif` / `.mp4` | `python3 docs/demo/make_assets.py loop` | README hero. Terminal + tablet side by side. Terminal lines are real CLI output, with paths shortened. The ink is the real Paper Pro markup, revealed one group at a time. |
+| `agentink-loop.gif` / `.mp4` | `python3 docs/demo/make_assets.py loop` | README hero, showing the v0.5.1 tag send-back flow: `send --wait`, review, Document settings → Tags → `agent`, automatic pull, tag cleared as a receipt. The terminal text uses the CLI's own strings (`send --wait`, `printPullSummary` in `src/cli.ts`) with paths shortened. The ink is the real Paper Pro markup, revealed one group at a time. The tablet UI is a generic sketch, not a copy of reMarkable's screens. |
 | `handwriting-roundtrip.gif` / `.mp4` | `python3 docs/demo/make_assets.py ink` | Page-only version of the ink reveal |
 | `theme-gallery.png` | `python3 docs/demo/make_assets.py gallery` | Renders `examples/theme-showcase.md` in all four themes |
 | `roundtrip-terminal.gif` / `.mp4` | `vhs docs/demo/roundtrip.tape` | Real terminal recording of `send → list → pull` (sandboxed) |
@@ -27,10 +27,12 @@ The generated loop works, but footage of real ink on a real tablet is more convi
 
 | # | Length | Left: terminal / agent | Right: tablet (overhead phone camera) |
 | :- | :- | :- | :- |
-| 1 | 4 s | `agentink send rfc.md` | Packet appears in `/AgentInk`, tap to open |
-| 2 | 10 s | (idle) | Circle the token bucket, change `100 → 500`, write the Enterprise note, tick **Revise w/ notes**. Speed this up 2–3× in editing. |
-| 3 | 4 s | `agentink pull --latest` | Hold on the marked-up page |
-| 4 | 8 s | Claude Code / Codex prints the digest, then edits `rfc.md` (`100` → `500` in the diff) | Fade out |
+| 1 | 3 s | `agentink send rfc.md --wait --notify` prints "Waiting for send-back — Tag the document \"agent\"…" | Packet appears in `/AgentInk`, tap to open. Create the `agent` tag beforehand so step 3 is just taps. |
+| 2 | 7 s | (waiting) | Circle the token bucket, change `100 → 500`, write the Enterprise note, tick **Revise w/ notes**. Speed this up 3–4× and label it "sped up". |
+| 3 | 5 s | **Real time:** `Pulled … (cleared tag:agent)` appears on its own, plus the desktop notification | **Document settings → Tags → `agent`. The Tags icon turns black, then goes back to white a moment later.** Don't cut or speed up this part, because it's the proof. |
+| 4 | 6 s | Claude Code / Codex prints the digest, then edits `rfc.md` (`100` → `500` in the diff) | Fade out |
+
+Film this as **one continuous take**, with the laptop and the tablet in the same overhead frame. The selling point is that tagging the page on one device makes the other react, and any cut there makes it look staged. A small on-screen timer over step 3 makes the latency obvious.
 
 Tips:
 - **Camera:** phone on a stand pointing straight down at the tablet, diffuse daylight, no glare. Lock exposure and focus (long-press on iOS). Film in 4K and crop later.

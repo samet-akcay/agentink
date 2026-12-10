@@ -212,48 +212,75 @@ def build_ink_gif(fps: int = 15, width: int = 640) -> Path:
 
 
 # ──────────────────────────── full-loop hero clip ─────────────────────────────
-# Terminal output below was captured from a real run of the CLI using the
-# `local` transport (see docs/demo/README.md). The ink is the real Paper Pro
-# markup from docs/assets, revealed stroke-group by stroke-group.
+# v0.5.1 flow: `send --wait` blocks until the document is tagged "agent" on the
+# tablet (Document settings → Tags → agent), pulls it automatically, and removes
+# the tag as a delivery receipt. Terminal text mirrors the CLI's own strings
+# (src/cli.ts: send --wait + printPullSummary), with paths shortened. The ink is
+# the real Paper Pro markup from docs/assets. The tablet UI is a generic sketch,
+# not a copy of reMarkable's screens.
 MONO = [
     "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
     "/System/Library/Fonts/Menlo.ttc",
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
 ]
 C_PROMPT, C_PATH, C_CMD, C_OUT, C_DIM, C_OK = (
-    (126, 231, 135), (121, 192, 255), (240, 246, 252), (201, 209, 217), (125, 133, 144), (126, 231, 135)
+    (126, 231, 135), (121, 192, 255), (240, 246, 252), (201, 209, 217),
+    (125, 133, 144), (126, 231, 135),
 )
-SEND_CMD = 'agentink send rfc.md --name "Rate Limiter RFC"'
+SEND_CMD = 'agentink send rfc.md --name "Rate Limiter RFC" --wait'
 SEND_OUT = [
-    ('Sent "Rate Limiter RFC" to ~/Dropbox/AgentInk/Rate Limiter RFC.pdf', C_OK),
-    ('Formatted for reMarkable Paper Pro (11.8") (review theme, cornell layout, 370.0 KB).', C_OUT),
+    ('Sent "Rate Limiter RFC" to remarkable:/AgentInk/Rate Limiter RFC', C_OUT),
+    ('Waiting for send-back — Tag the document "agent" on your reMarkable (Ctrl+C to cancel)…', C_DIM),
 ]
-PULL_CMD = "agentink pull --latest"
 PULL_OUT = [
-    ('Pulled "Rate Limiter RFC" from /AgentInk', C_OK),
-    ("Annotated pages : 1 / 1", C_OUT),
-    ("Annotated PDF   : .agentink-review/Rate Limiter RFC.annotated.pdf", C_OUT),
-    ("Page PNGs (1):", C_OUT),
-    ("  .agentink-review/Rate Limiter RFC-page-1.png", C_OUT),
+    ('Pulled "Rate Limiter RFC" from /AgentInk (cleared tag:agent)', C_OK),
+    ("  Annotated pages : 1 / 1", C_OUT),
+    ("  Annotated PDF   : .agentink-review/Rate Limiter RFC.annotated.pdf", C_OUT),
+    ("  Page PNGs (1):", C_OUT),
+    ("    .agentink-review/Rate Limiter RFC-page-1.png", C_OUT),
 ]
+TAGS = ["agent", "follow-up", "ideas"]
+E_INK = (30, 30, 30)
+
+
+def tag_icon(dr: ImageDraw.ImageDraw, cx: float, cy: float, s: float, filled: float) -> None:
+    """A generic luggage-tag glyph; `filled` 0..1 blends outline → solid."""
+    pts = [(cx - s, cy - s * 0.55), (cx + s * 0.35, cy - s * 0.55), (cx + s, cy),
+           (cx + s * 0.35, cy + s * 0.55), (cx - s, cy + s * 0.55)]
+    if filled > 0:
+        g = int(250 - (250 - E_INK[0]) * filled)
+        dr.polygon(pts, fill=(g, g, g))
+    dr.polygon(pts, outline=E_INK, width=2)
+    hole = (250, 250, 248) if filled > 0.5 else E_INK
+    r = s * 0.14
+    dr.ellipse([cx + s * 0.25 - r, cy - r, cx + s * 0.25 + r, cy + r], fill=hole)
+
+
+def settings_icon(dr: ImageDraw.ImageDraw, cx: float, cy: float, s: float) -> None:
+    """Three sliders: a generic 'document settings' glyph."""
+    for i, knob in enumerate((0.35, -0.3, 0.1)):
+        y = cy + (i - 1) * s * 0.6
+        dr.line([cx - s, y, cx + s, y], fill=E_INK, width=2)
+        kx = cx + knob * s * 2
+        dr.ellipse([kx - 5, y - 5, kx + 5, y + 5], fill=(250, 250, 248), outline=E_INK, width=2)
 
 
 def build_loop(fps: int = 15) -> Path:
-    W, M, bezel = 1600, 40, 26
+    W, M, bezel, bar_h = 1600, 40, 26, 54
     tab_w = 500
     page_w = tab_w - 2 * bezel
     clean, writing, inked = ink_sequence(page_w, fps)
     page_h = clean.shape[0]
-    tab_h = page_h + 2 * bezel
+    tab_h = bar_h + page_h + 2 * bezel
     H = M + tab_h + 70
     tab = (W - M - tab_w, M, W - M, M + tab_h)
-    term = (M, M, tab[0] - 40, M + tab_h)   # x0, y0, x1, y1 — same height as the tablet
-    fnt, fnt_small = font(MONO, 23), font(SANS, 20)
+    term = (M, M, tab[0] - 40, M + tab_h)   # same height as the tablet
+    fnt, fnt_small = font(MONO, 22), font(SANS, 20)
+    bar_f, chip_f = font(SANS_BOLD, 19), font(SANS, 19)
     cap_f = font(SANS_BOLD, 24)
     line_h, cw = 35, fnt.getlength("M")
     max_cols = int((term[2] - term[0] - 56) / cw)
 
-    # static background: canvas, terminal window chrome, tablet bezel
     bg = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(bg)
     d.rounded_rectangle([term[0] + 4, term[1] + 8, term[2] + 4, term[3] + 8], 16, fill=(214, 219, 226))
@@ -261,23 +288,43 @@ def build_loop(fps: int = 15) -> Path:
     for i, c in enumerate([(255, 95, 86), (255, 189, 46), (39, 201, 63)]):
         d.ellipse([term[0] + 22 + i * 26, term[1] + 20, term[0] + 36 + i * 26, term[1] + 34], fill=c)
     d.text(((term[0] + term[2]) / 2, term[1] + 27), "~/code/api", font=fnt_small, fill=C_DIM, anchor="mm")
-    ty0 = tab[1]
-    d.rounded_rectangle([tab[0] + 4, ty0 + 8, tab[2] + 4, ty0 + tab_h + 8], 22, fill=(214, 219, 226))
-    d.rounded_rectangle([tab[0], ty0, tab[2], ty0 + tab_h], 22, fill=(42, 42, 44))
-    page_xy = (tab[0] + bezel, ty0 + bezel)
+    d.rounded_rectangle([tab[0] + 4, tab[1] + 8, tab[2] + 4, tab[3] + 8], 22, fill=(214, 219, 226))
+    d.rounded_rectangle(tab, 22, fill=(42, 42, 44))
+    screen = (tab[0] + bezel, tab[1] + bezel, tab[2] - bezel, tab[3] - bezel)
+    d.rectangle(screen, fill=(250, 250, 248))
+    page_xy = (screen[0], screen[1] + bar_h)
+    gear_c = (screen[2] - 32, screen[1] + bar_h / 2)
+    tag_c = (screen[2] - 82, screen[1] + bar_h / 2)
     bg_arr = np.array(bg)
 
-    lines: list[list[tuple[str, tuple]]] = []   # committed terminal lines
-    frames: list[np.ndarray] = []
-    state = {"page": None, "caption": "", "typing": None}
+    # tags sheet geometry (drops down under the toolbar, right-aligned)
+    sheet_w, sheet_h = 250, 60 + 46 * (len(TAGS) + 1)
+    sheet = (screen[2] - 12 - sheet_w, screen[1] + bar_h + 6, screen[2] - 12, screen[1] + bar_h + 6 + sheet_h)
+    chip_box = lambda i: (sheet[0] + 16, sheet[1] + 52 + i * 46, sheet[2] - 16, sheet[1] + 52 + i * 46 + 36)
 
-    def render(cursor_on: bool) -> np.ndarray:
+    lines: list[list[tuple[str, tuple]]] = []
+    frames: list[np.ndarray] = []
+    st = {"page": None, "caption": "", "typing": None, "cursor": False, "title": "",
+          "tagged": 0.0, "sheet": 0.0, "chip": 0.0, "ripple": None}
+
+    def prompt(cmd: str, comment: bool = False):
+        return [("~/code/api ", C_PATH), ("$ ", C_PROMPT), (cmd, C_DIM if comment else C_CMD)]
+
+    def ripple(img: Image.Image, c, t: float) -> Image.Image:
+        r = 12 + 30 * t
+        ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        ImageDraw.Draw(ov).ellipse([c[0] - r, c[1] - r, c[0] + r, c[1] + r], fill=(60, 60, 60, int(140 * (1 - t))))
+        return Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
+
+    def render(blink_on: bool) -> np.ndarray:
         img = Image.fromarray(bg_arr.copy())
         dr = ImageDraw.Draw(img)
+        # terminal
         y = term[1] + 66
         all_lines = list(lines)
-        if state["typing"] is not None:
-            all_lines.append(prompt(state["typing"]))
+        if st["typing"] is not None:
+            all_lines.append(prompt(st["typing"]))
+        last_x = term[0] + 28
         for segs in all_lines:
             x = term[0] + 28
             for text, col in segs:
@@ -285,68 +332,144 @@ def build_loop(fps: int = 15) -> Path:
                 x += fnt.getlength(text)
             last_x = x
             y += line_h
-        if cursor_on and state["typing"] is not None:
+        if blink_on and st["typing"] is not None:
             dr.rectangle([last_x + 2, y - line_h + 4, last_x + 2 + cw, y - 6], fill=(200, 208, 216))
-        if state["page"] is not None:
-            img.paste(Image.fromarray(state["page"]), page_xy)
+        elif blink_on and st["cursor"]:
+            x0 = term[0] + 28
+            dr.rectangle([x0, y + 4, x0 + cw, y + line_h - 6], fill=(200, 208, 216))
+        # page
+        if st["page"] is not None:
+            img.paste(Image.fromarray(st["page"]), page_xy)
         else:
-            dr.rectangle([page_xy[0], page_xy[1], page_xy[0] + page_w, page_xy[1] + page_h], fill=(236, 236, 232))
-            dr.text((page_xy[0] + page_w / 2, page_xy[1] + page_h / 2), "waiting for a packet…",
+            dr.text(((screen[0] + screen[2]) / 2, page_xy[1] + page_h / 2), "waiting for a packet…",
                     font=fnt_small, fill=(160, 160, 160), anchor="mm")
-        if state["caption"]:
-            dr.text(((tab[0] + tab[2]) / 2, ty0 + tab_h + 40), state["caption"], font=cap_f, fill=INK, anchor="mm")
+        # toolbar
+        sx0, sy0, sx1, _ = screen
+        dr.line([sx0, sy0 + bar_h - 1, sx1, sy0 + bar_h - 1], fill=(220, 220, 216), width=2)
+        if st["title"]:
+            dr.text((sx0 + 18, sy0 + bar_h / 2), st["title"], font=bar_f, fill=(40, 40, 40), anchor="lm")
+            tag_icon(dr, *tag_c, 13, st["tagged"])
+            settings_icon(dr, *gear_c, 12)
+        # tags sheet
+        if st["sheet"] > 0:
+            a = st["sheet"]
+            ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
+            od = ImageDraw.Draw(ov)
+            od.rounded_rectangle([sheet[0] + 3, sheet[1] + 5, sheet[2] + 3, sheet[3] + 5], 12, fill=(0, 0, 0, int(40 * a)))
+            od.rounded_rectangle(sheet, 12, fill=(252, 252, 250, int(255 * a)), outline=(30, 30, 30, int(255 * a)), width=2)
+            od.text((sheet[0] + 18, sheet[1] + 28), "Tags", font=bar_f, fill=(30, 30, 30, int(255 * a)), anchor="lm")
+            for i, name in enumerate(TAGS + ["+ New tag"]):
+                x0, y0, x1, y1 = chip_box(i)
+                on = st["chip"] if name == "agent" else 0.0
+                if name.startswith("+"):
+                    od.text((x0 + 12, (y0 + y1) / 2), name, font=chip_f, fill=(110, 110, 110, int(255 * a)), anchor="lm")
+                    continue
+                g = int(250 - 220 * on)
+                od.rounded_rectangle([x0, y0, x1, y1], 18, fill=(g, g, g, int(255 * a)),
+                                     outline=(30, 30, 30, int(255 * a)), width=2)
+                tc = 255 if on > 0.5 else 30
+                od.text((x0 + 18, (y0 + y1) / 2), name, font=chip_f, fill=(tc, tc, tc, int(255 * a)), anchor="lm")
+                if on > 0.5:
+                    od.text((x1 - 18, (y0 + y1) / 2), "✓", font=chip_f, fill=(255, 255, 255, int(255 * a)), anchor="rm")
+            img = Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
+            dr = ImageDraw.Draw(img)
+        if st["ripple"] is not None:
+            c, t = st["ripple"]
+            img = ripple(img, c, t)
+            dr = ImageDraw.Draw(img)
+        if st["caption"]:
+            dr.text(((tab[0] + tab[2]) / 2, tab[3] + 40), st["caption"], font=cap_f, fill=INK, anchor="mm")
         return np.array(img)
-
-    def prompt(cmd: str, comment: bool = False):
-        return [("~/code/api ", C_PATH), ("$ ", C_PROMPT), (cmd, C_DIM if comment else C_CMD)]
 
     def tick(n: int = 1):
         for _ in range(n):
             frames.append(render((len(frames) // 8) % 2 == 0))
 
+    def tap(c, n: int = 7):
+        for k in range(1, n + 1):
+            st["ripple"] = (c, k / n)
+            tick()
+        st["ripple"] = None
+
     def type_cmd(cmd: str, comment: bool = False, cps: int = 34):
         per = max(1, round(cps / fps))
         for i in range(0, len(cmd) + 1, per):
-            state["typing"] = cmd[:i]
+            st["typing"] = cmd[:i]
             tick()
-        state["typing"] = None
+        st["typing"] = None
         lines.append(prompt(cmd, comment))
         tick(int(0.35 * fps))
 
     def out(rows):
+        import textwrap
         for text, col in rows:
-            while text:
-                lines.append([(text[:max_cols], col)])
-                text = ("  " + text[max_cols:]) if len(text) > max_cols else ""
+            indent = " " * (len(text) - len(text.lstrip(" ")) + 2)
+            for row in textwrap.wrap(text, max_cols, subsequent_indent=indent,
+                                     drop_whitespace=True, break_long_words=False) or [""]:
+                lines.append([(row, col)])
                 tick(2)
 
-    state["typing"] = ""
+    # 1. send --wait
+    st["typing"] = ""
     tick(int(0.8 * fps))
     type_cmd(SEND_CMD)
-    out(SEND_OUT)
-    for k in range(1, 7):          # page fades onto the tablet
+    out(SEND_OUT[:1])
+    st["title"] = "Rate Limiter RFC"
+    for k in range(1, 7):
         t = k / 6
-        state["page"] = (clean * t + 236 * (1 - t)).astype(np.uint8)
+        st["page"] = (clean * t + 250 * (1 - t)).astype(np.uint8)
         tick()
-    state["caption"] = "Arrives on the tablet"
-    state["typing"] = ""
-    tick(int(1.0 * fps))
-    type_cmd("# now mark it up on the tablet with a stylus", comment=True)
-    state["caption"] = "Reviewed with a stylus"
-    state["typing"] = ""
+    out(SEND_OUT[1:])
+    st["cursor"] = True
+    st["caption"] = "Arrives on the tablet"
+    tick(int(1.2 * fps))
+
+    # 2. review with a stylus — terminal just waits
+    st["caption"] = "Review with a stylus"
     for f in writing:
-        state["page"] = f
+        st["page"] = f
         tick()
-    state["page"] = inked
+    st["page"] = inked
     tick(int(0.6 * fps))
-    type_cmd(PULL_CMD)
+
+    # 3. tag it "agent": settings → Tags → agent
+    st["caption"] = "Tag it “agent” to send it back"
+    tick(int(0.5 * fps))
+    tap(gear_c)
+    for k in range(1, 5):
+        st["sheet"] = k / 4
+        tick()
+    tick(int(0.5 * fps))
+    agent_box = chip_box(0)
+    tap(((agent_box[0] + agent_box[2]) / 2, (agent_box[1] + agent_box[3]) / 2))
+    for k in range(1, 4):
+        st["chip"] = k / 3
+        st["tagged"] = k / 3
+        tick()
+    tick(int(0.5 * fps))
+    for k in range(1, 5):
+        st["sheet"] = 1 - k / 4
+        tick()
+    tick(int(0.3 * fps))
+
+    # 4. the laptop reacts on its own
+    st["cursor"] = False
+    lines.append([("", C_OUT)])
     out(PULL_OUT)
-    state["caption"] = "Ink pulled back into your repo"
-    state["typing"] = ""
+    st["caption"] = "Pulled automatically"
+    tick(int(1.0 * fps))
+
+    # 5. tag cleared = delivery receipt
+    for k in range(1, 7):
+        st["tagged"] = 1 - k / 6
+        tick()
+    st["chip"] = 0.0
+    st["caption"] = "Tag cleared: delivery receipt"
+    st["typing"] = ""
     tick(int(0.8 * fps))
     type_cmd("# your agent reads the redlines and revises the spec", comment=True)
-    state["typing"] = ""
-    tick(int(3.5 * fps))
+    st["typing"] = ""
+    tick(int(3.0 * fps))
 
     gif = ASSETS / "agentink-loop.gif"
     encode(frames, fps, gif, ASSETS / "agentink-loop.mp4", colors=128)

@@ -11,6 +11,7 @@ agentink status                 # verify
 ```
 
 - Syncs through reMarkable Cloud (`rmapi-js`). On `pull`, AgentInk parses the v6 `.rm` ink scenes and text highlights and composites them onto the original PDF (`pdf-lib`).
+- Only this transport supports send-back: `send --wait` and `agentink watch` pull automatically when you tag a document or page `agent` (the default), or star ★ it with `--on star` / `agentink config --trigger star`.
 - The token is stored in the macOS Keychain, or `~/.config/agentink/token` (`0600`) on Linux/Windows. `AGENTINK_TOKEN` overrides it.
 
 ## `usb`: direct over USB-C (offline)
