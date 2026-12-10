@@ -48,7 +48,23 @@ export async function findChromeBinary(): Promise<string> {
 
   throw new Error(
     "Could not find Chrome, Chromium, Brave, or Edge for PDF rendering. " +
-      "Install Google Chrome or set AGENTINK_CHROME=/path/to/chrome."
+      "Install Google Chrome (`brew install --cask google-chrome` on macOS) or set AGENTINK_CHROME=/path/to/chrome."
+  );
+}
+
+export async function findRasterizerBinary(): Promise<{
+  tool: "pdftoppm" | "gs";
+  path: string;
+}> {
+  const pdftoppm = await commandExists("pdftoppm");
+  if (pdftoppm) return { tool: "pdftoppm", path: pdftoppm };
+
+  const gs = await commandExists("gs");
+  if (gs) return { tool: "gs", path: gs };
+
+  throw new Error(
+    "Neither `pdftoppm` (poppler) nor `gs` (Ghostscript) was found for rendering PDF pages to PNG. " +
+      "Install poppler (`brew install poppler` on macOS or `apt install poppler-utils` on Linux)."
   );
 }
 
@@ -63,19 +79,27 @@ export async function renderHtmlToPdf(
 ): Promise<Uint8Array> {
   const chrome = await findChromeBinary();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentink-render-"));
+  const profileDir = path.join(tmpDir, "chrome-profile");
   const htmlPath = path.join(tmpDir, "packet.html");
   const pdfPath = path.join(tmpDir, "packet.pdf");
 
   try {
+    fs.mkdirSync(profileDir, { recursive: true });
     fs.writeFileSync(htmlPath, html, "utf8");
+
+    const hasMermaid = html.includes('class="mermaid"');
+    const budgetMs = options.virtualTimeBudgetMs ?? (hasMermaid ? 5000 : 800);
 
     const args = [
       "--headless=new",
       "--disable-gpu",
       "--no-sandbox",
+      "--no-first-run",
+      "--no-default-browser-check",
+      `--user-data-dir=${profileDir}`,
       "--allow-file-access-from-files",
       "--no-pdf-header-footer",
-      `--virtual-time-budget=${options.virtualTimeBudgetMs ?? 5000}`,
+      `--virtual-time-budget=${budgetMs}`,
       `--print-to-pdf=${pdfPath}`,
       `file://${htmlPath}`,
     ];
@@ -106,40 +130,32 @@ export async function rasterizePdfToPngs(
   const prefix = options.prefix ?? "page";
   const dpi = options.dpi ?? 150;
 
-  const pdftoppm = await commandExists("pdftoppm");
-  if (pdftoppm) {
+  const rasterizer = await findRasterizerBinary();
+  if (rasterizer.tool === "pdftoppm") {
     const outPrefix = path.join(outputDir, prefix);
     await execFileAsync(
-      pdftoppm,
+      rasterizer.path,
       ["-png", "-r", String(dpi), pdfPath, outPrefix],
       { timeout: 60_000 }
     );
     return collectGeneratedPngs(outputDir, prefix);
   }
 
-  const gs = await commandExists("gs");
-  if (gs) {
-    const outPattern = path.join(outputDir, `${prefix}-%02d.png`);
-    await execFileAsync(
-      gs,
-      [
-        "-dSAFER",
-        "-dBATCH",
-        "-dNOPAUSE",
-        "-sDEVICE=png16m",
-        `-r${dpi}`,
-        `-sOutputFile=${outPattern}`,
-        pdfPath,
-      ],
-      { timeout: 60_000 }
-    );
-    return collectGeneratedPngs(outputDir, prefix);
-  }
-
-  throw new Error(
-    "Neither `pdftoppm` (poppler) nor `gs` (Ghostscript) was found for rendering PDF pages to PNG. " +
-      "Install poppler (`brew install poppler`) or pass `--no-png`."
+  const outPattern = path.join(outputDir, `${prefix}-%02d.png`);
+  await execFileAsync(
+    rasterizer.path,
+    [
+      "-dSAFER",
+      "-dBATCH",
+      "-dNOPAUSE",
+      "-sDEVICE=png16m",
+      `-r${dpi}`,
+      `-sOutputFile=${outPattern}`,
+      pdfPath,
+    ],
+    { timeout: 60_000 }
   );
+  return collectGeneratedPngs(outputDir, prefix);
 }
 
 function collectGeneratedPngs(outputDir: string, prefix: string): string[] {

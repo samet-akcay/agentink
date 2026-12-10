@@ -1,5 +1,6 @@
 export {
   DEFAULT_CONFIG,
+  getCachePath,
   getConfigDir,
   getConfigPath,
   getTokenPath,
@@ -7,19 +8,40 @@ export {
   loadToken,
   loadTokenWithSource,
   normalizeFolderPath,
+  resetConfig,
   resolveColorEnabled,
   saveConfig,
   saveToken,
   type AgentInkConfig,
   type ColorMode,
+  type FontChoice,
+  type FontSetting,
   type LayoutKind,
+  type LayoutSetting,
+  type MarginSetting,
+  type MarginSize,
+  type SketchPageSetting,
+  type ThemeId,
   type TokenSource,
   type TransportKind,
 } from "./config.js";
 export { DEVICES, getDeviceProfile, type DeviceId, type DeviceProfile } from "./devices.js";
-export { buildReviewPacketHtml, type PacketRenderOptions } from "./renderer/template.js";
+export {
+  getThemePreset,
+  THEME_IDS,
+  THEMES,
+  type HeaderStyle,
+  type ThemePreset,
+} from "./renderer/themes.js";
+export { parseMarkdownFrontmatter, type MarkdownFrontmatter } from "./renderer/frontmatter.js";
+export {
+  buildReviewPacketHtml,
+  type PacketRenderOptions,
+  type ResolvedPacketStyle,
+} from "./renderer/template.js";
 export {
   findChromeBinary,
+  findRasterizerBinary,
   rasterizePdfToPngs,
   renderHtmlToPdf,
   type HtmlToPdfOptions,
@@ -31,9 +53,40 @@ export {
   type ExtractedHighlight,
 } from "./annotations/compositor.js";
 export {
+  getCachedDocumentNames,
+  recordCachedDocuments,
+  renderMarkdownDocument,
+  sanitizeDocumentName,
+  slugifyFilename,
+  createTransport,
+  getStatus,
+  listDocuments,
+  pullDocument,
+  sendDocument,
+  type CachedDocumentEntry,
+  type ListDocumentsInput,
+  type ListDocumentsResult,
+  type PacketStyleInput,
+  type PullDocumentInput,
+  type RenderDocumentInput,
+  type RenderDocumentResult,
+  type SendDocumentInput,
+  type SendDocumentResult,
+  type StatusReport,
+} from "./core/index.js";
+export {
+  COMPLETION_SHELLS,
+  generateCompletionScript,
+  handleHiddenCompletion,
+  installCompletionScript,
+  type ShellKind,
+} from "./completion.js";
+export {
   buildMcpSnippet,
   getBundledSkillPath,
   installAgentSetup,
+  SETUP_TARGETS,
+  type IndividualSetupTarget,
   type SetupActionResult,
   type SetupTarget,
 } from "./setup.js";
@@ -55,3 +108,4 @@ export type {
   ReviewDocument,
   Transport,
 } from "./transports/types.js";
+export { VERSION } from "./version.js";

@@ -1,50 +1,71 @@
 ---
 name: agentink
-description: Paper-in-the-loop design review for AI coding agents. Use when the user wants to review a design proposal, architecture spec, RFC, implementation plan, or code diff on their reMarkable tablet (or other e-ink/PDF tablet), or wants you to pull and interpret their handwritten annotations and redlines.
+description: Paper-in-the-loop design review and e-ink Markdown-to-PDF workflow. Use when the user wants to convert Markdown to a styled e-ink PDF, send a design proposal, architecture spec, RFC, article, or plan to their reMarkable tablet (or local sync folder), or pull and interpret their handwritten annotations and redlines.
 ---
 
-# AgentInk — Paper-in-the-Loop Design Review
+# AgentInk — Paper-in-the-Loop Design Review & E-Ink PDF Workflow
 
-Use AgentInk whenever the user wants to step away from the screen and review an AI-generated plan, architecture proposal, RFC, or refactor spec with pen and paper, then bring their handwritten feedback back into the coding loop.
+Use AgentInk whenever the user wants to read or review Markdown/PDF documents on e-ink (reMarkable Paper Pro, RM2, Paper Pure, etc.) or bring handwritten redlines back into the coding loop.
 
-## Tooling (MCP preferred, CLI fallback)
+## Tooling (CLI-First, Optional MCP Fallback)
 
-- **If AgentInk MCP tools are available**, prefer them directly:
-  - `send_for_review` — render Markdown to an e-ink Review Packet and push to the tablet
-  - `list_reviews` — list Review Packets in the scoped folder (default `/AgentInk`)
-  - `pull_review` — pull the annotated PDF, composite handwritten ink & highlights, and return page PNGs directly for visual inspection
-- **Otherwise**, use the `agentink` CLI (`agentink send`, `agentink list`, `agentink pull`).
+Prefer the `agentink` CLI directly via your shell tool (pass `--json` for structured paths and metadata):
 
-## Step 1: Author an E-Ink–Friendly Review Packet
+- **Render locally:** `agentink render <file.md> [--theme review|spec|editorial|minimal] -o <out.pdf> --json`
+- **Send to tablet:** `agentink send <file.md|pdf> [--name "..."] [--theme ...] --json` (supports `-` to read Markdown from stdin)
+- **List documents:** `agentink list --json`
+- **Pull annotations back:** `agentink pull "<query>" --out ./.agentink-review --json` (or `agentink pull --latest --out ./.agentink-review --json`)
+- **Check setup / connectivity:** `agentink status --json`
+- **Discover themes / devices:** `agentink themes --json`, `agentink devices --json`
 
-Before calling `send_for_review` (or `agentink send`), structure the Markdown so it reads effortlessly on an e-ink panel with a Cornell margin:
+*(If running in an environment without shell access where AgentInk MCP tools are configured, `send_for_review`, `list_reviews`, `pull_review`, and `agentink_status` expose the same underlying capabilities.)*
+
+## Step 1: Choose Style & Author an E-Ink–Friendly Document
+
+Pick the `--theme` that matches the user's request:
+
+- **`review`** *(default for design reviews)* — 30% dotted Cornell margin rail, `Verdict` checkboxes (`Approve` / `Revise w/ notes` / `Rethink`), numbered `§1`, `§2`… sections, trailing dotted sketch page.
+- **`spec`** — Full-width technical RFC/architecture layout with `§` section numbers, page numbers, clean tables/code blocks, no Verdict banner.
+- **`editorial`** — Long-form reading (articles, essays, papers) with refined serif typography, wide margins, page numbers, and no review chrome.
+- **`minimal`** — Plain, uncluttered Markdown → PDF with neutral typography and zero extra chrome.
+
+Optional composable overrides work on both `render` and `send`:
+`--device <id>`, `--layout cornell|clean`, `--font serif|sans|mono`, `--font-size <pt>`, `--margin compact|normal|wide`, `--color` / `--mono`, `--no-header`, `--page-numbers` / `--no-page-numbers`, `--section-numbers` / `--no-section-numbers`, `--sketch-page` / `--no-sketch-page`, `--css <file.css>`.
+
+When writing a design proposal or RFC for review (`--theme review`):
 
 1. Start with a single `# Title`.
-2. Use `##` headings for major sections — AgentInk automatically numbers them `§1`, `§2`, `§3`… so the user can reference sections in margin notes.
+2. Use `##` headings for major sections — AgentInk numbers them `§1`, `§2`, `§3`… for margin cross-referencing.
 3. Keep paragraphs concise (3–5 lines) and prefer tables or Mermaid diagrams (` ```mermaid `) over walls of prose.
-4. Highlight key decisions and questions with semantic callouts (automatically styled in color on color tablets and crisp monochrome badges on B&W tablets):
-   - `> [!QUESTION]` — trade-offs or choices you want the user to circle/answer
-   - `> [!ASSUMPTION]` — assumptions that need validation
+4. Highlight key decisions and questions with semantic callouts:
+   - `> [!QUESTION]` — trade-offs or choices to circle/answer
+   - `> [!ASSUMPTION]` — assumptions needing validation
    - `> [!RISK]` — failure modes, migrations, or security concerns
    - `> [!DECISION]` — proposed recommendations
-5. End with a short `## Open Questions for Your Redlines` section with numbered questions the user can directly answer or bracket in the margin.
+5. End with a short `## Open Questions for Your Redlines` section with numbered questions.
 
-## Step 2: Send to Tablet
+## Step 2: Render or Send to Tablet
 
-- Push the Markdown document (prefer a clear, concise `--name` / `name` without timestamps unless creating a second revision like `Auth Redesign v2`).
-- Respect the user's configured device (`paper-pro`, `rm2`, `paper-pure`, `paper-pro-move`, `a4`, `letter`), transport (`cloud`, `usb`, `local`), layout (`cornell` or `clean`), and color mode (`auto`, `color`, `mono`).
-- Tell the user the exact document name and folder (e.g., `/AgentInk/Auth Redesign`), and wait for them to tell you they are done marking it up.
+- For local PDF conversion only:
+  `agentink render <file.md> --theme <theme> -o <out.pdf> --json`
+- For sending to the tablet:
+  `agentink send <file.md> --name "<Clear Title>" --json`
+  *(Use `--replace` when updating an existing revision, or bump the name like `Auth Redesign v2`.)*
+- Report the exact document name and scoped folder (e.g., `/AgentInk/Auth Redesign`) from the JSON output, and wait for the user to finish marking it up.
 
 ## Step 3: Pull & Visually Inspect Every Page
 
 When the user says they finished reviewing (or asks you to check their notes):
 
-1. Call `pull_review` (or `agentink pull "<name>" --out ./.agentink-review` and inspect every generated PNG using your image-reading tool).
-2. Examine **every page carefully**, including:
+1. Run:
+   `agentink pull "<name>" --out ./.agentink-review --json`
+   *(Or `agentink pull --latest --out ./.agentink-review --json` when they refer to "my latest notes".)*
+2. Inspect **every image path** listed in `pngPaths` using your image-reading / `read` tool.
+3. Examine every page carefully, including:
    - The **Verdict checkboxes** on Page 1 (`Approve` / `Revise w/ notes` / `Rethink`).
    - Handwritten **margin notes**, **arrows**, **curly braces**, **circled choices**, **checkmarks**, and **crossed-out text**.
-   - **Text highlights** returned in the metadata.
-   - Any drawings or notes on the trailing **Sketches & Overall Feedback** page.
+   - Any **highlights** returned in the JSON `highlights` array.
+   - Drawings or notes on the trailing **Sketches & Overall Feedback** page.
 
 ## Step 4: Digest → Confirm → Act
 
@@ -58,9 +79,9 @@ Follow this two-step confirmation loop so a misread word never triggers unwanted
 2. **Pause for confirmation before editing code** — *unless*:
    - The user explicitly checked `☑ Approve` with no contradictory redlines, **or**
    - The user explicitly told you to apply changes directly without confirming.
-3. After confirmation, update the design doc or implement the changes. If a second round of review is warranted, send a clean revision (`v2`).
+3. After confirmation, update the design doc or implement the changes. If a second round of review is warranted, send a clean revision (`v2` or `--replace`).
 
 ## Safety Boundaries
 
-- AgentInk is intentionally **folder-scoped** (default `/AgentInk`; root `/` is rejected) and **non-destructive** (no delete/purge tools). Never attempt to read documents outside the configured AgentInk folder.
+- AgentInk is intentionally **folder-scoped** (default `/AgentInk`; root `/` is rejected) and **non-destructive** (no delete/purge commands). Never bypass folder scoping.
 - Never commit pulled review directories (`.agentink-*/`) or device tokens (`~/.config/agentink/token`).

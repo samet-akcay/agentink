@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          registry-url: "https://registry.npmjs.org"
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+      - name: Verify tag matches package.json version
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+            echo "Tag version ($TAG_VERSION) does not match package.json ($PKG_VERSION)"
+            exit 1
+          fi
+
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --provenance --access public
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "${GITHUB_REF_NAME}" --generate-notes
+
+      - name: Update Homebrew tap formula
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG_VERSION: ${{ github.ref_name }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "HOMEBREW_TAP_TOKEN not set; skipping Homebrew tap update."
+            exit 0
+          fi
+
+          VERSION="${TAG_VERSION#v}"
+          TARBALL_URL="https://registry.npmjs.org/agentink/-/agentink-${VERSION}.tgz"
+
+          for i in 1 2 3 4 5; do
+            if curl -fsSL "$TARBALL_URL" -o /tmp/agentink.tgz; then
+              break
+            fi
+            sleep 5
+          done
+
+          SHA256="$(sha256sum /tmp/agentink.tgz | awk '{print $1}')"
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/samet-akcay/homebrew-tap.git" /tmp/homebrew-tap
+          mkdir -p /tmp/homebrew-tap/Formula
+
+          sed -e "s|agentink-[0-9][0-9.]*\\.tgz|agentink-${VERSION}.tgz|g" \
+              -e "s|REPLACE_WITH_NPM_TARBALL_SHA256|${SHA256}|g" \
+              packaging/homebrew/agentink.rb > /tmp/homebrew-tap/Formula/agentink.rb
+
+          cd /tmp/homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/agentink.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "agentink ${VERSION}"
+            git push
+          fi

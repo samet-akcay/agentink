@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -5,13 +6,51 @@ import path from "node:path";
 import { PDFDocument } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 import { compositeAnnotations } from "../src/annotations/compositor.js";
-import { normalizeFolderPath, resolveColorEnabled } from "../src/config.js";
+import {
+  generateCompletionScript,
+  handleHiddenCompletion,
+} from "../src/completion.js";
+import {
+  loadConfig,
+  normalizeFolderPath,
+  resetConfig,
+  resolveColorEnabled,
+  saveConfig,
+} from "../src/config.js";
+import {
+  getCachedDocumentNames,
+  listDocuments,
+  pullDocument,
+  recordCachedDocuments,
+  renderMarkdownDocument,
+  sendDocument,
+} from "../src/core/index.js";
+import { findChromeBinary } from "../src/renderer/pdf.js";
 import { getDeviceProfile } from "../src/devices.js";
 import { handleMcpRequest } from "../src/mcp.js";
+import { parseMarkdownFrontmatter } from "../src/renderer/frontmatter.js";
 import { buildReviewPacketHtml } from "../src/renderer/template.js";
+import { getThemePreset, THEME_IDS } from "../src/renderer/themes.js";
 import { installAgentSetup } from "../src/setup.js";
 import { LocalFolderTransport } from "../src/transports/local.js";
 import { RemarkableUsbTransport } from "../src/transports/usb.js";
+
+async function withTempConfigDir<T>(fn: (cfgDir: string) => T | Promise<T>): Promise<T> {
+  const prevCfgDir = process.env.AGENTINK_CONFIG_DIR;
+  const prevNoKeychain = process.env.AGENTINK_DISABLE_KEYCHAIN;
+  const tmpCfg = fs.mkdtempSync(path.join(os.tmpdir(), "agentink-cfg-"));
+  process.env.AGENTINK_CONFIG_DIR = tmpCfg;
+  process.env.AGENTINK_DISABLE_KEYCHAIN = "1";
+  try {
+    return await fn(tmpCfg);
+  } finally {
+    if (prevCfgDir === undefined) delete process.env.AGENTINK_CONFIG_DIR;
+    else process.env.AGENTINK_CONFIG_DIR = prevCfgDir;
+    if (prevNoKeychain === undefined) delete process.env.AGENTINK_DISABLE_KEYCHAIN;
+    else process.env.AGENTINK_DISABLE_KEYCHAIN = prevNoKeychain;
+    fs.rmSync(tmpCfg, { recursive: true, force: true });
+  }
+}
 
 describe("folder sandboxing", () => {
   it("normalizes valid folder paths", () => {
@@ -27,23 +66,126 @@ describe("folder sandboxing", () => {
   });
 });
 
-describe("review packet HTML template", () => {
-  it("renders numbered sections, verdict checkboxes, Mermaid block, and Paper Pro page box", () => {
+describe("themes, frontmatter, and template styling", () => {
+  it("renders review theme with numbered sections, verdict checkboxes, Mermaid, and Paper Pro box", () => {
     const device = getDeviceProfile("paper-pro");
-    const { html, title } = buildReviewPacketHtml({
+    const { html, title, resolved } = buildReviewPacketHtml({
       markdown: "# Auth Redesign\n\n## Goals\n\nKeep it simple.\n\n## Flow\n\n```mermaid\nflowchart TD\nA-->B\n```\n",
       device,
-      layout: "cornell",
-      appendSketchPage: true,
+      theme: "review",
     });
 
     expect(title).toBe("Auth Redesign");
+    expect(resolved.theme).toBe("review");
+    expect(resolved.layout).toBe("cornell");
+    expect(resolved.appendSketchPage).toBe(true);
     expect(html).toContain("size: 509pt 679pt;");
     expect(html).toContain("§1");
     expect(html).toContain("§2");
     expect(html).toContain("NOTES &amp; REDLINES");
     expect(html).toContain("Sketches &amp; Overall Feedback");
     expect(html).toContain('<div class="mermaid">');
+  });
+
+  it("supports editorial, spec, and minimal presets with distinct chrome and typography", () => {
+    const rm2 = getDeviceProfile("rm2");
+
+    const editorial = buildReviewPacketHtml({
+      markdown: "# On Calm Software\n\n## Introduction\n\nLong-form essay prose.",
+      device: rm2,
+      theme: "editorial",
+      author: "Samet Akcay",
+      subtitle: "Notes on slow tools",
+    });
+    expect(editorial.resolved.layout).toBe("clean");
+    expect(editorial.resolved.sectionNumbers).toBe(false);
+    expect(editorial.resolved.pageNumbers).toBe(true);
+    expect(editorial.resolved.appendSketchPage).toBe(false);
+    expect(editorial.resolved.margin).toBe("wide");
+    expect(editorial.html).toContain("editorial-header");
+    expect(editorial.html).toContain("Samet Akcay");
+    expect(editorial.html).toContain("@bottom-right");
+    expect(editorial.html).not.toContain("NOTES &amp; REDLINES");
+    expect(editorial.html).not.toContain("Approve");
+    expect(editorial.html).not.toContain("§1");
+
+    const spec = buildReviewPacketHtml({
+      markdown: "# Gateway Spec\n\n## Overview\n\nDetails.",
+      device: rm2,
+      theme: "spec",
+    });
+    expect(spec.resolved.layout).toBe("clean");
+    expect(spec.resolved.sectionNumbers).toBe(true);
+    expect(spec.resolved.pageNumbers).toBe(true);
+    expect(spec.resolved.appendSketchPage).toBe(false);
+    expect(spec.html).toContain("Technical Specification");
+    expect(spec.html).toContain("§1");
+    expect(spec.html).not.toContain("Approve");
+
+    const minimal = buildReviewPacketHtml({
+      markdown: "# Plain Notes\n\n## Section A\n\nBody text.",
+      device: rm2,
+      theme: "minimal",
+    });
+    expect(minimal.resolved.header).toBe("none");
+    expect(minimal.resolved.sectionNumbers).toBe(false);
+    expect(minimal.resolved.pageNumbers).toBe(false);
+    expect(minimal.html).toContain("<h1>Plain Notes</h1>");
+    expect(minimal.html).not.toContain('<header class="packet-header');
+    expect(minimal.html).not.toContain('<header class="editorial-header');
+  });
+
+  it("parses YAML frontmatter and respects CLI override precedence", () => {
+    const md = [
+      "---",
+      "title: Frontmatter Title",
+      "author: Ada Lovelace",
+      "theme: editorial",
+      "device: rm2",
+      "font: mono",
+      "font_size: 12",
+      "margin: compact",
+      "page_numbers: false",
+      "---",
+      "",
+      "# Ignored H1 When Frontmatter Overrides",
+      "",
+      "Hello world.",
+    ].join("\n");
+
+    const parsed = parseMarkdownFrontmatter(md);
+    expect(parsed.frontmatter).toMatchObject({
+      title: "Frontmatter Title",
+      author: "Ada Lovelace",
+      theme: "editorial",
+      device: "rm2",
+      font: "mono",
+      fontSize: 12,
+      margin: "compact",
+      pageNumbers: false,
+    });
+
+    const out = buildReviewPacketHtml({
+      markdown: md,
+      device: getDeviceProfile("rm2"),
+      title: "CLI Title",
+      font: "sans",
+      customCss: "body { letter-spacing: 0.01em; }</style>",
+    });
+    expect(out.title).toBe("CLI Title");
+    expect(out.resolved.theme).toBe("editorial");
+    expect(out.resolved.font).toBe("sans");
+    expect(out.resolved.fontSizePt).toBe(12);
+    expect(out.resolved.margin).toBe("compact");
+    expect(out.resolved.pageNumbers).toBe(false);
+    expect(out.html).toContain("letter-spacing: 0.01em;");
+    expect(out.html).toContain("<\\/style>");
+  });
+
+  it("throws on invalid frontmatter enum values", () => {
+    expect(() =>
+      parseMarkdownFrontmatter("---\ntheme: nonexistent\n---\n# Hi\n")
+    ).toThrow(/Unknown theme/);
   });
 
   it("renders semantic callouts in both color and monochrome modes", () => {
@@ -89,21 +231,73 @@ describe("review packet HTML template", () => {
     expect(resolveColorEnabled("mono", true)).toBe(false);
     expect(resolveColorEnabled("color", false)).toBe(true);
   });
+
+  it("exposes all four built-in themes cleanly", () => {
+    expect(THEME_IDS).toEqual(["review", "spec", "editorial", "minimal"]);
+    expect(getThemePreset("editorial").margin).toBe("wide");
+  });
+});
+
+describe("config defaults and migration", () => {
+  it("migrates legacy v0.3.0 snapshot defaults to auto while preserving explicit overrides", async () => {
+    await withTempConfigDir((cfgDir) => {
+      // Simulate untouched v0.3.0 config snapshot
+      fs.writeFileSync(
+        path.join(cfgDir, "config.json"),
+        JSON.stringify({
+          folder: "/AgentInk",
+          device: "rm2",
+          transport: "local",
+          layout: "cornell",
+          appendSketchPage: true,
+        })
+      );
+      const migrated = loadConfig();
+      expect(migrated.device).toBe("rm2");
+      expect(migrated.layout).toBe("auto");
+      expect(migrated.appendSketchPage).toBe("auto");
+
+      // Simulate v0.3.0 config where user explicitly chose clean + no sketch page
+      fs.writeFileSync(
+        path.join(cfgDir, "config.json"),
+        JSON.stringify({
+          folder: "/AgentInk",
+          device: "rm2",
+          transport: "local",
+          layout: "clean",
+          appendSketchPage: false,
+        })
+      );
+      const preserved = loadConfig();
+      expect(preserved.layout).toBe("clean");
+      expect(preserved.appendSketchPage).toBe(false);
+
+      saveConfig({ theme: "spec", margin: "wide" });
+      expect(loadConfig().theme).toBe("spec");
+      expect(loadConfig().margin).toBe("wide");
+
+      const reset = resetConfig();
+      expect(reset.theme).toBe("review");
+      expect(reset.margin).toBe("auto");
+    });
+  });
 });
 
 describe("agent setup installer", () => {
-  it("installs SKILL.md into project directories and outputs MCP snippets", () => {
+  it("installs CLI-first SKILL.md into project directories and outputs optional MCP snippets", () => {
     const tmpProject = fs.mkdtempSync(path.join(os.tmpdir(), "agentink-setup-"));
     try {
       const results = installAgentSetup({
         target: "all",
         projectDir: tmpProject,
       });
-      expect(results).toHaveLength(3);
+      expect(results).toHaveLength(5);
       for (const r of results) {
         expect(r.written).toBe(true);
         expect(fs.existsSync(r.skillPath)).toBe(true);
-        expect(fs.readFileSync(r.skillPath, "utf8")).toContain("name: agentink");
+        const content = fs.readFileSync(r.skillPath, "utf8");
+        expect(content).toContain("name: agentink");
+        expect(content).toContain("agentink send");
         expect(r.mcpSnippet).toContain("agentink");
       }
 
@@ -122,6 +316,30 @@ describe("agent setup installer", () => {
     } finally {
       fs.rmSync(tmpProject, { recursive: true, force: true });
     }
+  });
+});
+
+describe("shell completion generator & document cache", () => {
+  it("generates zsh, bash, and fish scripts covering commands, themes, devices, and docs", () => {
+    for (const shell of ["zsh", "bash", "fish"] as const) {
+      const script = generateCompletionScript(shell);
+      expect(script).toContain("agentink");
+      expect(script).toContain("editorial");
+      expect(script).toContain("paper-pro");
+      expect(script).toContain("__complete docs");
+    }
+  });
+
+  it("records and returns cached document names for completion", async () => {
+    await withTempConfigDir(() => {
+      recordCachedDocuments([
+        { name: "Rate Limiter RFC", folder: "/AgentInk", transport: "local" },
+        { name: "Auth Redesign", folder: "/AgentInk", transport: "local" },
+      ]);
+      expect(getCachedDocumentNames()).toEqual(["Rate Limiter RFC", "Auth Redesign"]);
+      expect(handleHiddenCompletion("docs")).toEqual(["Rate Limiter RFC", "Auth Redesign"]);
+      expect(handleHiddenCompletion("themes")).toEqual(["review", "spec", "editorial", "minimal"]);
+    });
   });
 });
 
@@ -173,7 +391,6 @@ describe("annotation compositor", () => {
           original: { timestamp: "1:1", value: 1 },
           pages: [
             { id: "p1", idx: { timestamp: "1:1", value: "ba" }, redir: { timestamp: "1:1", value: 0 } },
-            // Accidental blank page created by swiping past the last page — no redir, no rmPage
             { id: "p2-empty", idx: { timestamp: "1:2", value: "bb" } },
           ],
         },
@@ -186,7 +403,7 @@ describe("annotation compositor", () => {
   });
 });
 
-describe("local folder transport", () => {
+describe("local folder transport & core service round-trip", () => {
   it("pushes, lists, and pulls PDFs inside a scoped folder", async () => {
     const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "agentink-test-"));
     try {
@@ -218,6 +435,59 @@ describe("local folder transport", () => {
       fs.rmSync(tmpBase, { recursive: true, force: true });
     }
   });
+
+  it("renders markdown to PDF, sends to local transport, lists, and pulls --latest", async () => {
+    const hasChrome = await findChromeBinary().then(
+      () => true,
+      () => false
+    );
+    if (!hasChrome) return;
+
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "agentink-core-e2e-"));
+    await withTempConfigDir(async () => {
+      try {
+        saveConfig({
+          transport: "local",
+          localDir: tmpBase,
+          folder: "/AgentInk",
+        });
+
+        const mdPath = path.join(tmpBase, "notes.md");
+        fs.writeFileSync(mdPath, "# Quick Note\n\n## Idea\n\nTest end-to-end rendering.", "utf8");
+
+        const outPdf = path.join(tmpBase, "notes.editorial.pdf");
+        const rendered = await renderMarkdownDocument({
+          filePath: mdPath,
+          theme: "editorial",
+          outPath: outPdf,
+        });
+        expect(fs.existsSync(outPdf)).toBe(true);
+        expect(rendered.bytes).toBeGreaterThan(1000);
+        const loaded = await PDFDocument.load(rendered.pdfBytes);
+        expect(loaded.getPageCount()).toBeGreaterThanOrEqual(1);
+
+        const sent = await sendDocument({
+          filePath: mdPath,
+          theme: "spec",
+        });
+        expect(sent.name).toBe("Quick Note");
+
+        const listed = await listDocuments();
+        expect(listed.documents.map((d) => d.name)).toContain("Quick Note");
+        expect(getCachedDocumentNames()).toContain("Quick Note");
+
+        const pulled = await pullDocument({
+          latest: true,
+          outputDir: path.join(tmpBase, "pulled"),
+          renderPngs: false,
+        });
+        expect(pulled.document.name).toBe("Quick Note");
+        expect(fs.existsSync(pulled.annotatedPdfPath)).toBe(true);
+      } finally {
+        fs.rmSync(tmpBase, { recursive: true, force: true });
+      }
+    });
+  }, 30_000);
 });
 
 describe("MCP server protocol handler", () => {
@@ -250,7 +520,6 @@ describe("MCP server protocol handler", () => {
       "agentink_status",
     ]);
 
-    // Refuses root "/" folder via MCP too
     const badFolder = await handleMcpRequest({
       jsonrpc: "2.0",
       id: 3,
@@ -262,7 +531,6 @@ describe("MCP server protocol handler", () => {
     });
     expect((badFolder?.result as { isError?: boolean }).isError).toBe(true);
 
-    // Unknown tool returns JSON-RPC -32601
     const unknown = await handleMcpRequest({
       jsonrpc: "2.0",
       id: 4,
@@ -310,11 +578,7 @@ describe("reMarkable USB transport", () => {
 
       if (req.method === "GET" && url === `/documents/${folderId}`) {
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify(
-            docs.map(({ pdfBytes: _ignored, ...meta }) => meta)
-          )
-        );
+        res.end(JSON.stringify(docs.map(({ pdfBytes: _ignored, ...meta }) => meta)));
         return;
       }
 
@@ -381,7 +645,6 @@ describe("reMarkable USB transport", () => {
       });
       expect(pushed.location).toBe("usb:/AgentInk/USB Design Spec");
 
-      // Duplicate name is refused by default to avoid cluttering tablet
       await expect(
         usb.push({
           name: "USB Design Spec",
@@ -407,4 +670,64 @@ describe("reMarkable USB transport", () => {
       fs.rmSync(tmpOut, { recursive: true, force: true });
     }
   });
+});
+
+describe("CLI smoke checks", () => {
+  it("displays grouped help, completion scripts, and lists themes/devices cleanly", () => {
+    const help = execFileSync("npx", ["tsx", "src/cli.ts", "-h"], { encoding: "utf8" });
+    expect(help).toContain("Documents:");
+    expect(help).toContain("Styling & Devices:");
+    expect(help).toContain("Setup & Sync:");
+    expect(help).toContain("completion");
+
+    const themesOut = execFileSync("npx", ["tsx", "src/cli.ts", "themes", "--json"], {
+      encoding: "utf8",
+    });
+    const themesJson = JSON.parse(themesOut) as { themes: Array<{ id: string }> };
+    expect(themesJson.themes.map((t) => t.id)).toEqual([
+      "review",
+      "spec",
+      "editorial",
+      "minimal",
+    ]);
+
+    const devicesOut = execFileSync("npx", ["tsx", "src/cli.ts", "devices", "--json"], {
+      encoding: "utf8",
+    });
+    const devicesJson = JSON.parse(devicesOut) as { devices: Array<{ id: string }> };
+    expect(devicesJson.devices.map((d) => d.id)).toContain("paper-pro");
+
+    const zshComp = execFileSync("npx", ["tsx", "src/cli.ts", "completion", "zsh"], {
+      encoding: "utf8",
+    });
+    expect(zshComp).toContain("#compdef agentink");
+  }, 20_000);
+
+  it("supports stdin rendering (`agentink render -`) with custom theme", async () => {
+    const hasChrome = await findChromeBinary().then(
+      () => true,
+      () => false
+    );
+    if (!hasChrome) return;
+
+    const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), "agentink-cli-stdin-"));
+    try {
+      const outPdf = path.join(tmpOut, "stdin-doc.pdf");
+      const out = execFileSync(
+        "npx",
+        ["tsx", "src/cli.ts", "render", "-", "--theme", "editorial", "-o", outPdf, "--json"],
+        {
+          input: "# Stdin Essay\n\n## Section\n\nPiped directly into agentink.",
+          encoding: "utf8",
+        }
+      );
+      const parsed = JSON.parse(out) as { theme: string; pdfPath: string; bytes: number };
+      expect(parsed.theme).toBe("editorial");
+      expect(parsed.pdfPath).toBe(outPdf);
+      expect(parsed.bytes).toBeGreaterThan(1000);
+      expect(fs.existsSync(outPdf)).toBe(true);
+    } finally {
+      fs.rmSync(tmpOut, { recursive: true, force: true });
+    }
+  }, 20_000);
 });

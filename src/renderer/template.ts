@@ -2,19 +2,52 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { marked } from "marked";
-import { resolveColorEnabled, type ColorMode, type LayoutKind } from "../config.js";
+import {
+  resolveColorEnabled,
+  type ColorMode,
+  type FontChoice,
+  type LayoutKind,
+  type MarginSize,
+  type ThemeId,
+} from "../config.js";
 import type { DeviceProfile } from "../devices.js";
+import { parseMarkdownFrontmatter } from "./frontmatter.js";
+import { getThemePreset, type HeaderStyle } from "./themes.js";
 
 const require = createRequire(import.meta.url);
+
+export interface ResolvedPacketStyle {
+  theme: ThemeId;
+  layout: LayoutKind;
+  font: FontChoice;
+  fontSizePt: number;
+  lineHeight: number;
+  margin: MarginSize;
+  colorEnabled: boolean;
+  header: HeaderStyle;
+  sectionNumbers: boolean;
+  pageNumbers: boolean;
+  appendSketchPage: boolean;
+}
 
 export interface PacketRenderOptions {
   markdown: string;
   title?: string;
+  subtitle?: string;
+  author?: string;
   sourceFile?: string;
   device: DeviceProfile;
-  layout: LayoutKind;
+  theme?: ThemeId;
+  layout?: LayoutKind;
+  font?: FontChoice;
+  fontSizePt?: number;
+  margin?: MarginSize;
   colorMode?: ColorMode;
-  appendSketchPage: boolean;
+  header?: boolean | HeaderStyle;
+  sectionNumbers?: boolean;
+  pageNumbers?: boolean;
+  appendSketchPage?: boolean;
+  customCss?: string;
   date?: string;
 }
 
@@ -26,14 +59,18 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function extractTitle(markdown: string, fallback: string): { title: string; bodyMarkdown: string } {
+function extractTitle(markdown: string, fallback: string): {
+  title: string;
+  hasH1: boolean;
+  bodyMarkdown: string;
+} {
   const match = markdown.match(/^\s*#\s+(.+?)\s*(?:\r?\n|$)/);
   if (!match) {
-    return { title: fallback, bodyMarkdown: markdown };
+    return { title: fallback, hasH1: false, bodyMarkdown: markdown };
   }
   const title = match[1].trim();
   const bodyMarkdown = markdown.slice(match[0].length);
-  return { title, bodyMarkdown };
+  return { title, hasH1: true, bodyMarkdown };
 }
 
 function resolveMermaidScriptTag(): string {
@@ -69,11 +106,14 @@ function parseCalloutKind(rawTag: string): CalloutKind | null {
 
 /**
  * Convert Markdown to HTML with:
- * - Auto-numbered §1, §2... h2 headings for effortless margin cross-referencing
+ * - Optional auto-numbered §1, §2... h2 headings for effortless margin cross-referencing
  * - Mermaid fenced code blocks converted to <div class="mermaid">
  * - Semantic callouts (> [!QUESTION], > [!ASSUMPTION], > [!RISK], > [!DECISION])
  */
-function renderMarkdownBody(markdown: string): { html: string; hasMermaid: boolean } {
+function renderMarkdownBody(
+  markdown: string,
+  opts: { sectionNumbers: boolean }
+): { html: string; hasMermaid: boolean } {
   let sectionIndex = 0;
   let hasMermaid = false;
 
@@ -81,9 +121,12 @@ function renderMarkdownBody(markdown: string): { html: string; hasMermaid: boole
 
   renderer.heading = function ({ tokens, depth }) {
     const text = this.parser.parseInline(tokens);
-    if (depth === 2) {
+    if (depth === 2 && opts.sectionNumbers) {
       sectionIndex += 1;
       return `<h2 class="section-heading"><span class="section-num">§${sectionIndex}</span> ${text}</h2>\n`;
+    }
+    if (depth === 2) {
+      return `<h2 class="section-heading">${text}</h2>\n`;
     }
     return `<h${depth}>${text}</h${depth}>\n`;
   };
@@ -121,20 +164,114 @@ function renderMarkdownBody(markdown: string): { html: string; hasMermaid: boole
   return { html, hasMermaid };
 }
 
+function resolveFontStacks(font: FontChoice, theme: ThemeId): {
+  bodyFamily: string;
+  headingFamily: string;
+} {
+  const sans = `-apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", sans-serif`;
+  const serif = `"Charter", "Iowan Old Style", "Georgia", serif`;
+  const editorialSerif = `"Iowan Old Style", "Palatino", "Charter", "Georgia", serif`;
+  const mono = `"SF Mono", "Menlo", "JetBrains Mono", monospace`;
+
+  if (font === "mono") {
+    return { bodyFamily: mono, headingFamily: mono };
+  }
+  if (font === "sans") {
+    return { bodyFamily: sans, headingFamily: sans };
+  }
+  if (theme === "editorial") {
+    return { bodyFamily: editorialSerif, headingFamily: editorialSerif };
+  }
+  return { bodyFamily: serif, headingFamily: sans };
+}
+
+function resolveMargins(
+  margin: MarginSize,
+  widthPt: number,
+  pageNumbers: boolean
+): { top: number; bottom: number; left: number; right: number } {
+  const base =
+    widthPt < 400
+      ? margin === "compact"
+        ? { top: 14, bottom: 16, left: 14, right: 14 }
+        : margin === "wide"
+          ? { top: 24, bottom: 26, left: 22, right: 22 }
+          : { top: 18, bottom: 20, left: 16, right: 16 }
+      : margin === "compact"
+        ? { top: 20, bottom: 22, left: 18, right: 16 }
+        : margin === "wide"
+          ? { top: 38, bottom: 38, left: 40, right: 40 }
+          : { top: 26, bottom: 28, left: 24, right: 22 };
+
+  if (pageNumbers) {
+    base.bottom = Math.max(base.bottom, widthPt < 400 ? 24 : 32);
+  }
+  return base;
+}
+
+function resolveHeaderStyle(
+  requested: boolean | HeaderStyle | undefined,
+  themeDefault: HeaderStyle
+): HeaderStyle {
+  if (requested === undefined) return themeDefault;
+  if (requested === false) return "none";
+  if (requested === true) return themeDefault === "none" ? "compact" : themeDefault;
+  return requested;
+}
+
 export function buildReviewPacketHtml(options: PacketRenderOptions): {
   html: string;
   title: string;
+  resolved: ResolvedPacketStyle;
 } {
+  const { frontmatter, body: rawBody } = parseMarkdownFrontmatter(options.markdown);
+  const preset = getThemePreset(options.theme ?? frontmatter.theme ?? "review");
+
   const fallbackTitle = options.sourceFile
     ? path.basename(options.sourceFile, path.extname(options.sourceFile))
     : "Design Review";
 
-  const extracted = extractTitle(options.markdown, fallbackTitle);
-  const title = options.title?.trim() || extracted.title;
-  const { html: bodyHtml, hasMermaid } = renderMarkdownBody(extracted.bodyMarkdown);
+  const extracted = extractTitle(rawBody, fallbackTitle);
+  const title = options.title?.trim() || frontmatter.title?.trim() || extracted.title;
+  const subtitle = options.subtitle?.trim() || frontmatter.subtitle?.trim();
+  const author = options.author?.trim() || frontmatter.author?.trim();
+
+  const resolvedLayout: LayoutKind = options.layout ?? frontmatter.layout ?? preset.layout;
+  const resolvedFont: FontChoice = options.font ?? frontmatter.font ?? preset.font;
+  const resolvedFontSize = options.fontSizePt ?? frontmatter.fontSize ?? preset.fontSizePt;
+  const resolvedMargin: MarginSize = options.margin ?? frontmatter.margin ?? preset.margin;
+  const resolvedColorMode: ColorMode = options.colorMode ?? frontmatter.colorMode ?? "auto";
+  const color = resolveColorEnabled(resolvedColorMode, options.device.color);
+  const resolvedHeader = resolveHeaderStyle(
+    options.header !== undefined ? options.header : frontmatter.header,
+    preset.header
+  );
+  const resolvedSectionNumbers =
+    options.sectionNumbers ?? frontmatter.sectionNumbers ?? preset.sectionNumbers;
+  const resolvedPageNumbers =
+    options.pageNumbers ?? frontmatter.pageNumbers ?? preset.pageNumbers;
+  const resolvedSketchPage =
+    options.appendSketchPage ?? frontmatter.sketchPage ?? preset.sketchPage;
+
+  // When header is "none" (e.g. minimal theme), keep natural Markdown # H1 flow unless overridden
+  const bodyInput =
+    resolvedHeader === "none"
+      ? extracted.hasH1
+        ? options.title || frontmatter.title
+          ? `# ${title}\n\n${extracted.bodyMarkdown}`
+          : rawBody
+        : options.title || frontmatter.title
+          ? `# ${title}\n\n${rawBody}`
+          : rawBody
+      : extracted.bodyMarkdown;
+
+  const { html: bodyHtml, hasMermaid } = renderMarkdownBody(bodyInput, {
+    sectionNumbers: resolvedSectionNumbers,
+  });
 
   const dateLabel =
     options.date ??
+    frontmatter.date ??
     new Date().toLocaleDateString("en-US", {
       year: "numeric",
       month: "short",
@@ -142,8 +279,9 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
     });
 
   const { widthPt, heightPt } = options.device;
-  const color = resolveColorEnabled(options.colorMode ?? "auto", options.device.color);
-  const isCornell = options.layout === "cornell" && widthPt >= 400;
+  const isCornell = resolvedLayout === "cornell" && widthPt >= 400;
+  const { bodyFamily, headingFamily } = resolveFontStacks(resolvedFont, preset.id);
+  const pad = resolveMargins(resolvedMargin, widthPt, resolvedPageNumbers);
 
   // Paper Pro muted e-ink palette vs crisp monochrome for RM2/Paper Pure or --mono
   const accent = color ? "#1d4e89" : "#111111";
@@ -152,7 +290,6 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
   const badgeBg = color ? "#e8eff7" : "#efefef";
   const dotColor = color ? "#c5ced8" : "#cccccc";
 
-  // Semantic callout palettes (color vs crisp monochrome patterns)
   const calloutPalette = color
     ? {
         question: { border: "#b45309", bg: "#fef7ec", title: "#92400e", style: "solid" },
@@ -167,12 +304,7 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
         decision: { border: "#222222", bg: "#f8f8f8", title: "#111111", style: "solid" },
       };
 
-  // Geometry tuned to panel size
-  const pagePadTop = 26;
-  const pagePadBottom = 28;
-  const pagePadLeft = 24;
-  const pagePadRight = 22;
-  const sketchHeightPt = Math.max(240, heightPt - pagePadTop - pagePadBottom - 16);
+  const sketchHeightPt = Math.max(240, heightPt - pad.top - pad.bottom - 16);
   const marginRailWidthPct = isCornell ? 30 : 0;
   const contentWidthPct = isCornell ? 67 : 100;
 
@@ -209,7 +341,53 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
   </div>`
     : "";
 
-  const sketchPageHtml = options.appendSketchPage
+  let headerHtml = "";
+  if (resolvedHeader === "review") {
+    headerHtml = `
+    <header class="packet-header">
+      <div class="packet-kicker">AgentInk Review Packet</div>
+      <h1 class="packet-title">${escapeHtml(title)}</h1>
+      ${subtitle ? `<div class="packet-subtitle">${escapeHtml(subtitle)}</div>` : ""}
+      <div class="packet-meta">
+        <span>Date: ${escapeHtml(dateLabel)}</span>
+        ${author ? `<span>Author: ${escapeHtml(author)}</span>` : ""}
+        <span>Device: ${escapeHtml(options.device.name)}</span>
+        ${options.sourceFile ? `<span>Source: ${escapeHtml(path.basename(options.sourceFile))}</span>` : ""}
+      </div>
+      <div class="decision-bar">
+        <strong>Verdict:</strong>
+        <span class="checkbox-item"><span class="checkbox-box"></span> Approve</span>
+        <span class="checkbox-item"><span class="checkbox-box"></span> Revise w/ notes</span>
+        <span class="checkbox-item"><span class="checkbox-box"></span> Rethink</span>
+      </div>
+    </header>`;
+  } else if (resolvedHeader === "compact") {
+    headerHtml = `
+    <header class="packet-header packet-header-compact">
+      <div class="packet-kicker">Technical Specification</div>
+      <h1 class="packet-title">${escapeHtml(title)}</h1>
+      ${subtitle ? `<div class="packet-subtitle">${escapeHtml(subtitle)}</div>` : ""}
+      <div class="packet-meta">
+        <span>Date: ${escapeHtml(dateLabel)}</span>
+        ${author ? `<span>Author: ${escapeHtml(author)}</span>` : ""}
+        <span>Device: ${escapeHtml(options.device.name)}</span>
+        ${options.sourceFile ? `<span>Source: ${escapeHtml(path.basename(options.sourceFile))}</span>` : ""}
+      </div>
+    </header>`;
+  } else if (resolvedHeader === "minimal") {
+    const editorialMeta = [author, dateLabel]
+      .filter((v): v is string => Boolean(v))
+      .map(escapeHtml)
+      .join(" · ");
+    headerHtml = `
+    <header class="editorial-header">
+      <h1 class="editorial-title">${escapeHtml(title)}</h1>
+      ${subtitle ? `<p class="editorial-subtitle">${escapeHtml(subtitle)}</p>` : ""}
+      ${editorialMeta ? `<div class="editorial-meta">${editorialMeta}</div>` : ""}
+    </header>`;
+  }
+
+  const sketchPageHtml = resolvedSketchPage
     ? `
   <section class="sketch-page">
     <div class="sketch-header">
@@ -220,6 +398,22 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
   </section>`
     : "";
 
+  const pageNumberCss = resolvedPageNumbers
+    ? `
+      @bottom-right {
+        content: counter(page) " / " counter(pages);
+        font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+        font-size: 7.5pt;
+        color: #6b7280;
+        vertical-align: top;
+        padding-top: 6pt;
+      }`
+    : "";
+
+  const safeCustomCss = options.customCss
+    ? `\n  <style>\n    /* User custom stylesheet */\n    ${options.customCss.replace(/<\/style/gi, "<\\/style")}\n  </style>`
+    : "";
+
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -228,7 +422,7 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
   <style>
     @page {
       size: ${widthPt}pt ${heightPt}pt;
-      margin: ${pagePadTop}pt ${pagePadRight}pt ${pagePadBottom}pt ${pagePadLeft}pt;
+      margin: ${pad.top}pt ${pad.right}pt ${pad.bottom}pt ${pad.left}pt;${pageNumberCss}
     }
 
     * {
@@ -240,9 +434,9 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
       padding: 0;
       background: #ffffff;
       color: #111111;
-      font-family: "Charter", "Georgia", "Iowan Old Style", serif;
-      font-size: 10.5pt;
-      line-height: 1.52;
+      font-family: ${bodyFamily};
+      font-size: ${resolvedFontSize}pt;
+      line-height: ${preset.lineHeight};
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
@@ -252,7 +446,7 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
       position: fixed;
       top: 0;
       right: 0;
-      bottom: 16pt;
+      bottom: ${resolvedPageNumbers ? "18pt" : "16pt"};
       width: ${marginRailWidthPct}%;
       border-left: 0.75pt solid #b8c2cc;
       background-image: radial-gradient(${color ? "#aeb9c7" : "#bbbbbb"} 0.85pt, transparent 0.85pt);
@@ -279,11 +473,20 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
       z-index: 2;
     }
 
-    /* Header block */
+    /* Review & compact header blocks */
     .packet-header {
       border-bottom: 1.5pt solid ${accent};
       padding-bottom: 10pt;
       margin-bottom: 14pt;
+    }
+
+    .packet-header-compact {
+      padding-bottom: 6pt;
+      margin-bottom: 12pt;
+    }
+
+    .packet-header-compact .packet-meta {
+      margin-bottom: 0;
     }
 
     .packet-kicker {
@@ -297,11 +500,18 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
     }
 
     .packet-title {
-      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+      font-family: ${headingFamily};
       font-size: 17pt;
       font-weight: 700;
       line-height: 1.2;
       color: #0d1117;
+      margin: 0 0 6pt 0;
+    }
+
+    .packet-subtitle {
+      font-family: ${bodyFamily};
+      font-size: 10pt;
+      color: #4b5563;
       margin: 0 0 6pt 0;
     }
 
@@ -313,6 +523,37 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
       flex-wrap: wrap;
       gap: 10pt;
       margin-bottom: 10pt;
+    }
+
+    /* Editorial header */
+    .editorial-header {
+      margin-bottom: 18pt;
+      padding-bottom: 10pt;
+      border-bottom: 0.75pt solid #d1d5db;
+    }
+
+    .editorial-title {
+      font-family: ${headingFamily};
+      font-size: 19pt;
+      font-weight: 700;
+      line-height: 1.18;
+      color: #0d1117;
+      margin: 0 0 6pt 0;
+    }
+
+    .editorial-subtitle {
+      font-family: ${bodyFamily};
+      font-size: 10.8pt;
+      font-style: italic;
+      color: #4b5563;
+      margin: 0 0 8pt 0;
+    }
+
+    .editorial-meta {
+      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+      font-size: 8pt;
+      color: #6b7280;
+      letter-spacing: 0.02em;
     }
 
     .decision-bar {
@@ -353,8 +594,17 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
     }
 
     /* Typography */
-    h2.section-heading {
-      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+    h1 {
+      font-family: ${headingFamily};
+      font-size: 16pt;
+      font-weight: 700;
+      line-height: 1.22;
+      color: #0d1117;
+      margin: 0 0 10pt 0;
+    }
+
+    h2, h2.section-heading {
+      font-family: ${headingFamily};
       font-size: 12pt;
       font-weight: 700;
       color: #0d1117;
@@ -365,8 +615,15 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
       page-break-after: avoid;
     }
 
+    .theme-editorial h2.section-heading {
+      border-bottom: none;
+      font-size: 12.5pt;
+      margin-top: 18pt;
+    }
+
     .section-num {
       display: inline-block;
+      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
       font-size: 9pt;
       font-weight: 700;
       color: ${accent};
@@ -378,7 +635,7 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
     }
 
     h3 {
-      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+      font-family: ${headingFamily};
       font-size: 10.2pt;
       font-weight: 700;
       color: #1f2937;
@@ -388,7 +645,7 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
     }
 
     h4 {
-      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+      font-family: ${headingFamily};
       font-size: 9.5pt;
       font-weight: 600;
       color: #374151;
@@ -550,6 +807,11 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
       margin: 12pt 0;
     }
 
+    img {
+      max-width: 100%;
+      height: auto;
+    }
+
     .diagram-block {
       margin: 10pt 0 12pt 0;
       padding: 8pt;
@@ -611,26 +873,12 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
       border-radius: 2pt;
     }
   </style>
-  ${mermaidScript}
+  ${mermaidScript}${safeCustomCss}
 </head>
-<body>
+<body class="theme-${preset.id}">
   ${cornellRailHtml}
   <main class="packet-content">
-    <header class="packet-header">
-      <div class="packet-kicker">AgentInk Review Packet</div>
-      <h1 class="packet-title">${escapeHtml(title)}</h1>
-      <div class="packet-meta">
-        <span>Date: ${escapeHtml(dateLabel)}</span>
-        <span>Device: ${escapeHtml(options.device.name)}</span>
-        ${options.sourceFile ? `<span>Source: ${escapeHtml(path.basename(options.sourceFile))}</span>` : ""}
-      </div>
-      <div class="decision-bar">
-        <strong>Verdict:</strong>
-        <span class="checkbox-item"><span class="checkbox-box"></span> Approve</span>
-        <span class="checkbox-item"><span class="checkbox-box"></span> Revise w/ notes</span>
-        <span class="checkbox-item"><span class="checkbox-box"></span> Rethink</span>
-      </div>
-    </header>
+    ${headerHtml}
     ${bodyHtml}
   </main>
   ${sketchPageHtml}
@@ -638,5 +886,21 @@ export function buildReviewPacketHtml(options: PacketRenderOptions): {
 </body>
 </html>`;
 
-  return { html, title };
+  return {
+    html,
+    title,
+    resolved: {
+      theme: preset.id,
+      layout: resolvedLayout,
+      font: resolvedFont,
+      fontSizePt: resolvedFontSize,
+      lineHeight: preset.lineHeight,
+      margin: resolvedMargin,
+      colorEnabled: color,
+      header: resolvedHeader,
+      sectionNumbers: resolvedSectionNumbers,
+      pageNumbers: resolvedPageNumbers,
+      appendSketchPage: resolvedSketchPage,
+    },
+  };
 }

@@ -1,7 +1,7 @@
 {
   "name": "agentink",
-  "version": "0.3.0",
-  "description": "Paper-in-the-loop design review for AI coding agents — push formatted review packets to reMarkable (or any tablet) and pull handwritten markup back.",
+  "version": "0.4.0",
+  "description": "E-ink Markdown-to-PDF toolkit & paper-in-the-loop design review CLI for reMarkable and AI coding agents.",
   "type": "module",
   "bin": {
     "agentink": "./dist/cli.js"

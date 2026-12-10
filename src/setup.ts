@@ -3,10 +3,20 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export type SetupTarget = "opencode" | "claude" | "codex" | "all";
+export type IndividualSetupTarget = "opencode" | "claude" | "codex" | "pi" | "agents";
+export type SetupTarget = IndividualSetupTarget | "all";
+
+export const SETUP_TARGETS: readonly SetupTarget[] = [
+  "pi",
+  "claude",
+  "codex",
+  "opencode",
+  "agents",
+  "all",
+];
 
 export interface SetupActionResult {
-  target: Exclude<SetupTarget, "all">;
+  target: IndividualSetupTarget;
   skillPath: string;
   written: boolean;
   mcpSnippet: string;
@@ -23,7 +33,7 @@ export function getBundledSkillPath(): string {
 }
 
 function resolveSkillDestination(
-  target: Exclude<SetupTarget, "all">,
+  target: IndividualSetupTarget,
   projectDir?: string
 ): string {
   if (projectDir) {
@@ -35,6 +45,10 @@ function resolveSkillDestination(
         return path.join(base, ".claude", "skills", "agentink", "SKILL.md");
       case "codex":
         return path.join(base, ".codex", "skills", "agentink", "SKILL.md");
+      case "pi":
+        return path.join(base, ".pi", "skills", "agentink", "SKILL.md");
+      case "agents":
+        return path.join(base, ".agents", "skills", "agentink", "SKILL.md");
     }
   }
 
@@ -46,11 +60,15 @@ function resolveSkillDestination(
       return path.join(home, ".claude", "skills", "agentink", "SKILL.md");
     case "codex":
       return path.join(home, ".codex", "skills", "agentink", "SKILL.md");
+    case "pi":
+      return path.join(home, ".pi", "agent", "skills", "agentink", "SKILL.md");
+    case "agents":
+      return path.join(home, ".agents", "skills", "agentink", "SKILL.md");
   }
 }
 
 export function buildMcpSnippet(
-  target: Exclude<SetupTarget, "all">,
+  target: IndividualSetupTarget,
   command: string[] = ["npx", "-y", "agentink", "mcp"]
 ): string {
   if (target === "opencode") {
@@ -70,7 +88,6 @@ export function buildMcpSnippet(
     );
   }
 
-  // Standard mcpServers JSON used by Claude Code (.mcp.json / claude.json) and Codex
   const [cmd, ...args] = command;
   return JSON.stringify(
     {
@@ -92,8 +109,10 @@ export function installAgentSetup(options: {
   dryRun?: boolean;
   mcpCommand?: string[];
 }): SetupActionResult[] {
-  const targets: Array<Exclude<SetupTarget, "all">> =
-    options.target === "all" ? ["opencode", "claude", "codex"] : [options.target];
+  const targets: IndividualSetupTarget[] =
+    options.target === "all"
+      ? ["opencode", "claude", "codex", "pi", "agents"]
+      : [options.target];
 
   const skillContent = fs.readFileSync(getBundledSkillPath(), "utf8");
   const results: SetupActionResult[] = [];

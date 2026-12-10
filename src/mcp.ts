@@ -1,23 +1,9 @@
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import readline from "node:readline";
-import {
-  loadConfig,
-  loadTokenWithSource,
-  normalizeFolderPath,
-  resolveColorEnabled,
-  type ColorMode,
-  type LayoutKind,
-  type TransportKind,
-} from "./config.js";
-import { DEVICES, getDeviceProfile } from "./devices.js";
-import { findChromeBinary, renderHtmlToPdf } from "./renderer/pdf.js";
-import { buildReviewPacketHtml } from "./renderer/template.js";
-import { RemarkableCloudTransport } from "./transports/cloud.js";
-import { LocalFolderTransport } from "./transports/local.js";
-import { RemarkableUsbTransport } from "./transports/usb.js";
-import type { Transport } from "./transports/types.js";
+import { getStatus, listDocuments, pullDocument, sendDocument } from "./core/service.js";
+import { DEVICES } from "./devices.js";
+import { THEME_IDS } from "./renderer/themes.js";
+import { VERSION } from "./version.js";
 
 export interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -48,25 +34,24 @@ interface McpToolResult {
 
 const SERVER_INFO = {
   name: "agentink",
-  version: "0.3.0",
+  version: VERSION,
 };
 
 const DEFAULT_PROTOCOL_VERSION = "2025-03-26";
-
 const DEVICE_ENUM = Object.keys(DEVICES);
 
 export const MCP_TOOLS = [
   {
     name: "send_for_review",
     description:
-      "Render a Markdown design proposal (or existing PDF) into an e-ink-calibrated Review Packet (with Cornell annotation margin, numbered § sections, Verdict checkboxes, Mermaid diagrams, and semantic callouts) and push it to the user's reMarkable tablet or local sync folder.",
+      "Render a Markdown design proposal or document (or push an existing PDF) into an e-ink-calibrated PDF using one of AgentInk's themes (review, spec, editorial, minimal) and push it to the user's reMarkable tablet or local sync folder.",
     inputSchema: {
       type: "object",
       properties: {
         markdown: {
           type: "string",
           description:
-            "Markdown content of the design proposal. Provide either `markdown` or `filePath`.",
+            "Markdown content of the document. Provide either `markdown` or `filePath`.",
         },
         filePath: {
           type: "string",
@@ -81,6 +66,11 @@ export const MCP_TOOLS = [
           type: "string",
           description: "Optional cover title override for Markdown packets.",
         },
+        theme: {
+          type: "string",
+          enum: THEME_IDS,
+          description: "Styling theme preset (review, spec, editorial, minimal).",
+        },
         device: {
           type: "string",
           enum: DEVICE_ENUM,
@@ -91,15 +81,45 @@ export const MCP_TOOLS = [
           enum: ["cornell", "clean"],
           description: "Page layout: cornell (30% right-hand dotted margin) or clean (full width).",
         },
+        font: {
+          type: "string",
+          enum: ["serif", "sans", "mono"],
+          description: "Body font family override.",
+        },
+        fontSize: {
+          type: "number",
+          description: "Base body font size in points.",
+        },
+        margin: {
+          type: "string",
+          enum: ["compact", "normal", "wide"],
+          description: "Page margin density.",
+        },
         colorMode: {
           type: "string",
           enum: ["auto", "color", "mono"],
           description:
             "Color mode: auto (matches device), color (muted e-ink accents), or mono (grayscale + badge patterns).",
         },
+        header: {
+          type: "boolean",
+          description: "Show or hide the document header banner.",
+        },
+        sectionNumbers: {
+          type: "boolean",
+          description: "Toggle automatic §1, §2 section prefixes.",
+        },
+        pageNumbers: {
+          type: "boolean",
+          description: "Toggle footer page numbers.",
+        },
         sketchPage: {
           type: "boolean",
           description: "Append a blank dotted Sketches & Overall Feedback page at the end.",
+        },
+        cssFile: {
+          type: "string",
+          description: "Optional path to a custom CSS stylesheet.",
         },
         folder: {
           type: "string",
@@ -126,7 +146,7 @@ export const MCP_TOOLS = [
   {
     name: "list_reviews",
     description:
-      "List review packets inside the configured scoped AgentInk folder (default /AgentInk). Strictly sandboxed — never accesses other folders.",
+      "List documents inside the configured scoped AgentInk folder (default /AgentInk). Strictly sandboxed — never accesses other folders.",
     inputSchema: {
       type: "object",
       properties: {
@@ -145,13 +165,18 @@ export const MCP_TOOLS = [
   {
     name: "pull_review",
     description:
-      "Pull an annotated review packet back from reMarkable Cloud (or Local Folder), composite handwritten v6/v5 ink strokes and text highlights onto the PDF, rasterize pages to PNG, and return both metadata and page images directly for visual review. Always summarize handwritten notes in a Review Digest and confirm before mutating code unless the user ticked Approve.",
+      "Pull an annotated review packet back from reMarkable Cloud (or USB / Local Folder), composite handwritten v6/v5 ink strokes and text highlights onto the PDF, rasterize pages to PNG, and return both metadata and page images directly for visual review. Always summarize handwritten notes in a Review Digest and confirm before mutating code unless the user ticked Approve.",
     inputSchema: {
       type: "object",
       properties: {
         query: {
           type: "string",
-          description: "Exact name or unique substring of the review packet inside the scoped folder.",
+          description:
+            "Exact name or unique substring of the review packet inside the scoped folder (optional if `latest` is true).",
+        },
+        latest: {
+          type: "boolean",
+          description: "Pull the most recently modified document in the scoped folder.",
         },
         folder: {
           type: "string",
@@ -176,25 +201,18 @@ export const MCP_TOOLS = [
           description: "Return rendered page PNGs as MCP image blocks (default true).",
         },
       },
-      required: ["query"],
     },
   },
   {
     name: "agentink_status",
     description:
-      "Check AgentInk configuration, device profile, Chrome PDF renderer availability, and reMarkable Cloud pairing status.",
+      "Check AgentInk configuration, device profile, Chrome PDF renderer and poppler availability, and reMarkable Cloud/USB pairing status.",
     inputSchema: {
       type: "object",
       properties: {},
     },
   },
 ] as const;
-
-function createTransport(kind: TransportKind, localDir: string, usbHost?: string): Transport {
-  if (kind === "local") return new LocalFolderTransport(localDir);
-  if (kind === "usb") return new RemarkableUsbTransport(usbHost);
-  return new RemarkableCloudTransport();
-}
 
 function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
@@ -209,11 +227,10 @@ function asNumber(value: unknown): number | undefined {
 }
 
 async function handleSendForReview(args: Record<string, unknown>): Promise<McpToolResult> {
-  const cfg = loadConfig();
-  const markdownArg = typeof args.markdown === "string" ? args.markdown : undefined;
-  const filePathArg = asString(args.filePath);
+  const markdown = typeof args.markdown === "string" ? args.markdown : undefined;
+  const filePath = asString(args.filePath);
 
-  if (!markdownArg && !filePathArg) {
+  if (!markdown && !filePath) {
     return {
       isError: true,
       content: [
@@ -222,96 +239,27 @@ async function handleSendForReview(args: Record<string, unknown>): Promise<McpTo
     };
   }
 
-  const device = getDeviceProfile(asString(args.device) ?? cfg.device);
-  const layout = (asString(args.layout) ?? cfg.layout) as LayoutKind;
-  if (layout !== "cornell" && layout !== "clean") {
-    throw new Error(`Invalid layout "${layout}". Use "cornell" or "clean".`);
-  }
-
-  const colorMode = (asString(args.colorMode) ?? cfg.colorMode) as ColorMode;
-  if (colorMode !== "auto" && colorMode !== "color" && colorMode !== "mono") {
-    throw new Error(`Invalid colorMode "${colorMode}". Use "auto", "color", or "mono".`);
-  }
-
-  const folder = normalizeFolderPath(asString(args.folder) ?? cfg.folder);
-  const transportKind = (asString(args.transport) ?? cfg.transport) as TransportKind;
-  const appendSketchPage = asBoolean(args.sketchPage) ?? cfg.appendSketchPage;
-  const replace = asBoolean(args.replace) ?? false;
-  const dryRun = asBoolean(args.dryRun) ?? false;
-  const explicitName = asString(args.name);
-  const explicitTitle = asString(args.title);
-
-  let pdfBytes: Uint8Array;
-  let docName: string;
-
-  if (filePathArg) {
-    const resolved = path.resolve(filePathArg);
-    if (!fs.existsSync(resolved)) {
-      throw new Error(`Input file not found: ${resolved}`);
-    }
-    const ext = path.extname(resolved).toLowerCase();
-    if (ext === ".pdf") {
-      pdfBytes = new Uint8Array(fs.readFileSync(resolved));
-      docName = explicitName ?? path.basename(resolved, ext);
-    } else {
-      const md = fs.readFileSync(resolved, "utf8");
-      const { html, title } = buildReviewPacketHtml({
-        markdown: md,
-        title: explicitTitle,
-        sourceFile: resolved,
-        device,
-        layout,
-        colorMode,
-        appendSketchPage,
-      });
-      pdfBytes = await renderHtmlToPdf(html);
-      docName = explicitName ?? title;
-    }
-  } else {
-    const { html, title } = buildReviewPacketHtml({
-      markdown: markdownArg!,
-      title: explicitTitle,
-      device,
-      layout,
-      colorMode,
-      appendSketchPage,
-    });
-    pdfBytes = await renderHtmlToPdf(html);
-    docName = explicitName ?? title;
-  }
-
-  docName = docName.replace(/[\/\\:*?"<>|]/g, "-").slice(0, 120);
-
-  if (dryRun) {
-    return {
-      content: [
-        {
-          type: "text",
-          text: JSON.stringify(
-            {
-              dryRun: true,
-              name: docName,
-              folder,
-              transport: transportKind,
-              device: device.id,
-              layout,
-              colorEnabled: resolveColorEnabled(colorMode, device.color),
-              bytes: pdfBytes.byteLength,
-            },
-            null,
-            2
-          ),
-        },
-      ],
-    };
-  }
-
-  const transport = createTransport(transportKind, cfg.localDir, cfg.usbHost);
-  const pushed = await transport.push({
-    name: docName,
-    pdfBytes,
-    folder,
-    replace,
+  const res = await sendDocument({
+    markdown,
+    filePath,
+    name: asString(args.name),
+    title: asString(args.title),
+    theme: asString(args.theme),
+    device: asString(args.device),
+    layout: asString(args.layout),
+    font: asString(args.font),
+    fontSize: asNumber(args.fontSize),
+    margin: asString(args.margin),
+    colorMode: asString(args.colorMode),
+    header: asBoolean(args.header),
+    sectionNumbers: asBoolean(args.sectionNumbers),
+    pageNumbers: asBoolean(args.pageNumbers),
+    sketchPage: asBoolean(args.sketchPage),
+    cssFile: asString(args.cssFile),
+    folder: asString(args.folder),
+    transport: asString(args.transport),
+    replace: asBoolean(args.replace),
+    dryRun: asBoolean(args.dryRun),
   });
 
   return {
@@ -319,15 +267,12 @@ async function handleSendForReview(args: Record<string, unknown>): Promise<McpTo
       {
         type: "text",
         text: JSON.stringify(
-          {
-            status: "sent",
-            ...pushed,
-            transport: transportKind,
-            device: device.id,
-            layout,
-            colorEnabled: resolveColorEnabled(colorMode, device.color),
-            bytes: pdfBytes.byteLength,
-          },
+          res.dryRun
+            ? res
+            : {
+                status: "sent",
+                ...res,
+              },
           null,
           2
         ),
@@ -337,48 +282,35 @@ async function handleSendForReview(args: Record<string, unknown>): Promise<McpTo
 }
 
 async function handleListReviews(args: Record<string, unknown>): Promise<McpToolResult> {
-  const cfg = loadConfig();
-  const folder = normalizeFolderPath(asString(args.folder) ?? cfg.folder);
-  const transportKind = (asString(args.transport) ?? cfg.transport) as TransportKind;
-  const transport = createTransport(transportKind, cfg.localDir, cfg.usbHost);
-  const documents = await transport.list(folder);
+  const res = await listDocuments({
+    folder: asString(args.folder),
+    transport: asString(args.transport),
+  });
 
   return {
-    content: [
-      {
-        type: "text",
-        text: JSON.stringify({ transport: transportKind, folder, documents }, null, 2),
-      },
-    ],
+    content: [{ type: "text", text: JSON.stringify(res, null, 2) }],
   };
 }
 
 async function handlePullReview(args: Record<string, unknown>): Promise<McpToolResult> {
   const query = asString(args.query);
-  if (!query) {
+  const latest = asBoolean(args.latest);
+  if (!query && !latest) {
     return {
       isError: true,
-      content: [{ type: "text", text: "Missing required parameter: `query`." }],
+      content: [{ type: "text", text: "Provide either `query` or `latest: true`." }],
     };
   }
 
-  const cfg = loadConfig();
-  const folder = normalizeFolderPath(asString(args.folder) ?? cfg.folder);
-  const transportKind = (asString(args.transport) ?? cfg.transport) as TransportKind;
   const includeImages = asBoolean(args.includeImages) ?? true;
-  const dpi = asNumber(args.dpi) ?? 150;
-
-  const outputDir = asString(args.outputDir)
-    ? path.resolve(asString(args.outputDir)!)
-    : fs.mkdtempSync(path.join(os.tmpdir(), "agentink-mcp-pull-"));
-
-  const transport = createTransport(transportKind, cfg.localDir, cfg.usbHost);
-  const pulled = await transport.pull({
+  const pulled = await pullDocument({
     query,
-    folder,
-    outputDir,
+    latest,
+    folder: asString(args.folder),
+    transport: asString(args.transport),
+    outputDir: asString(args.outputDir),
     renderPngs: includeImages,
-    pngDpi: dpi,
+    pngDpi: asNumber(args.dpi) ?? 150,
   });
 
   const blocks: McpContentBlock[] = [
@@ -416,76 +348,12 @@ async function handlePullReview(args: Record<string, unknown>): Promise<McpToolR
 }
 
 async function handleStatus(): Promise<McpToolResult> {
-  const cfg = loadConfig();
-  const deviceProfile = getDeviceProfile(cfg.device);
-  const tokenInfo = loadTokenWithSource();
-  const tokenConfigured = Boolean(tokenInfo.token);
-
-  let chrome: { ok: boolean; path?: string; error?: string };
-  try {
-    chrome = { ok: true, path: await findChromeBinary() };
-  } catch (err) {
-    chrome = { ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
-
-  let cloud: {
-    connected: boolean;
-    deviceId?: string;
-    folderExists?: boolean;
-    docCountInFolder?: number;
-    error?: string;
-  } = { connected: false };
-
-  if (tokenConfigured) {
-    try {
-      const transport = new RemarkableCloudTransport();
-      const info = await transport.checkConnection(cfg.folder);
-      cloud = { connected: true, ...info };
-    } catch (err) {
-      cloud = { connected: false, error: err instanceof Error ? err.message : String(err) };
-    }
-  }
-
-  let usb: {
-    reachable: boolean;
-    host: string;
-    folderExists?: boolean;
-    docCountInFolder?: number;
-    error?: string;
-  } | null = null;
-
-  if (cfg.transport === "usb") {
-    const usbTransport = new RemarkableUsbTransport(cfg.usbHost, 3_000);
-    try {
-      usb = await usbTransport.checkConnection(cfg.folder);
-    } catch (err) {
-      usb = {
-        reachable: false,
-        host: usbTransport.baseUrl,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
-  }
-
+  const report = await getStatus();
   return {
     content: [
       {
         type: "text",
-        text: JSON.stringify(
-          {
-            server: SERVER_INFO,
-            config: cfg,
-            deviceProfile,
-            colorEnabled: resolveColorEnabled(cfg.colorMode, deviceProfile.color),
-            chrome,
-            tokenConfigured,
-            tokenSource: tokenInfo.source,
-            cloud,
-            usb,
-          },
-          null,
-          2
-        ),
+        text: JSON.stringify({ server: SERVER_INFO, ...report }, null, 2),
       },
     ],
   };
