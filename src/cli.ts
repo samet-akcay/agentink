@@ -272,8 +272,8 @@ Examples:
   $ agentink render notes.md --theme editorial -o notes.pdf --open
   $ agentink render spec.md --theme spec --device rm2 --mono
   $ agentink send proposal.md                        # push styled packet to /AgentInk
-  $ agentink send proposal.md --wait                 # push, then auto-pull when starred ★
-  $ agentink watch --notify                          # auto-pull any starred ★ doc in /AgentInk
+  $ agentink send proposal.md --wait                 # push, then auto-pull on "agent" tag
+  $ agentink watch --notify                          # auto-pull any doc tagged "agent"
   $ agentink pull "proposal" --open                  # composite ink + open annotated PDF
   $ agentink pull --latest                           # pull the newest marked-up packet
   $ agentink completion zsh --install                # enable Tab autocomplete`
@@ -389,13 +389,14 @@ const sendCmd = program
   .addOption(
     new Option(
       "--wait",
-      "Wait for tablet send-back trigger (default: Star ★) and auto-pull annotations"
+      "Wait for tablet send-back trigger (default: tag:agent) and auto-pull annotations"
     ).helpGroup("Send-Back / Wait Options:")
   )
   .addOption(
-    new Option("--on <trigger>", 'Send-back trigger: "star" or "tag:<name>"')
-      .default("star")
-      .helpGroup("Send-Back / Wait Options:")
+    new Option(
+      "--on <trigger>",
+      'Override send-back trigger: "tag:<name>" or "star" (default: configured trigger)'
+    ).helpGroup("Send-Back / Wait Options:")
   )
   .addOption(
     new Option("--wait-out <dir>", "Output directory when --wait pulls annotations")
@@ -443,8 +444,8 @@ const sendCmd = program
     `
 Examples:
   $ agentink send docs/rfc.md
-  $ agentink send docs/rfc.md --wait                 # star ★ on reMarkable to send back
-  $ agentink send docs/rfc.md --wait --on tag:ready --open
+  $ agentink send docs/rfc.md --wait                 # tag "agent" on reMarkable to send back
+  $ agentink send docs/rfc.md --wait --on star --open
   $ agentink send article.md --theme editorial --device rm2
   $ agentink send proposal.md --replace --save-pdf ./proposal.pdf
   $ cat notes.md | agentink send - --name "Quick Note" --theme editorial`
@@ -477,7 +478,7 @@ addStyleOptions(sendCmd).action(
   ) => {
     const cfg = loadConfig();
     const resolvedTransport = (opts.transport ?? cfg.transport) as TransportKind;
-    const trigger = opts.wait ? parseWatchTrigger(opts.on) : undefined;
+    const trigger = opts.wait ? parseWatchTrigger(opts.on ?? cfg.watchTrigger) : undefined;
     const timeoutSec = opts.wait ? parsePositiveNumber(opts.timeout, "--timeout") : undefined;
 
     if (opts.wait) {
@@ -582,9 +583,14 @@ addStyleOptions(sendCmd).action(
     const styleLabel = res.resolved
       ? `${res.resolved.theme} theme, ${res.resolved.layout} layout`
       : "existing PDF";
+    const defaultTrigger = parseWatchTrigger(cfg.watchTrigger);
+    const triggerHint =
+      defaultTrigger.kind === "star"
+        ? "Star (★) it"
+        : `tag it "${defaultTrigger.tag}"`;
     console.log(`Sent "${res.name}" to ${res.location}`);
     console.log(`Formatted for ${deviceName} (${styleLabel}, ${(res.bytes / 1024).toFixed(1)} KB).`);
-    console.log(`When you finish marking it up, Star (★) it with \`agentink watch\` or run:`);
+    console.log(`When you finish marking it up, ${triggerHint} with \`agentink watch\` or run:`);
     console.log(`  agentink pull "${res.name}"`);
   }
 );
@@ -671,16 +677,16 @@ program
   .command("watch")
   .helpGroup("Documents:")
   .description(
-    "Watch /AgentInk on reMarkable Cloud and auto-pull annotated packets when starred (★) or tagged"
+    "Watch /AgentInk on reMarkable Cloud and auto-pull annotated packets when tagged or starred (★)"
   )
-  .option("--on <trigger>", 'Send-back trigger: "star" or "tag:<name>"', "star")
+  .option("--on <trigger>", 'Override send-back trigger: "tag:<name>" or "star" (default: configured trigger)')
   .option("-o, --out <dir>", "Base output directory for pulled PDFs & PNGs", "./.agentink-review")
   .option("--folder <path>", "Override scoped folder (default: /AgentInk)")
   .option(
     "--archive-folder <path>",
     "Move pulled documents into this scoped folder (e.g. /AgentInk/Done)"
   )
-  .option("--no-ack", "Keep star/tag intact after pulling instead of clearing it as a receipt")
+  .option("--no-ack", "Keep tag/star intact after pulling instead of clearing it as a receipt")
   .option("--once", "Pull all currently triggered documents once and exit")
   .option("--timeout <seconds>", "Stop watching after N seconds")
   .option("--poll-interval <seconds>", "Fallback catch-up poll interval in seconds (0 disables)", "60")
@@ -698,14 +704,14 @@ program
     `
 Examples:
   $ agentink watch --notify
-  $ agentink watch --on star --out ~/Reviews --archive-folder /AgentInk/Done --notify
-  $ agentink watch --on tag:send-back --open
+  $ agentink watch --out ~/Reviews --archive-folder /AgentInk/Done --notify
+  $ agentink watch --on star --open
   $ agentink watch --once --json
   $ agentink watch --exec 'echo "Pulled $AGENTINK_DOC_NAME -> $AGENTINK_PDF_PATH"'`
   )
   .action(
     async (opts: {
-      on: string;
+      on?: string;
       out: string;
       folder?: string;
       archiveFolder?: string;
@@ -722,7 +728,7 @@ Examples:
     }) => {
       const cfg = loadConfig();
       const folder = normalizeFolderPath(opts.folder ?? cfg.folder);
-      const trigger = parseWatchTrigger(opts.on);
+      const trigger = parseWatchTrigger(opts.on ?? cfg.watchTrigger);
       const timeoutSec = parsePositiveNumber(opts.timeout, "--timeout");
       const pollSec = parseNonNegativeNumber(opts.pollInterval, "--poll-interval") ?? 60;
 
@@ -932,6 +938,7 @@ program
       `Theme      : ${cfg.theme} (layout=${cfg.layout === "auto" ? `auto→${preset.layout}` : cfg.layout}, font=${cfg.font === "auto" ? `auto→${preset.font}` : cfg.font}, margin=${cfg.margin === "auto" ? `auto→${preset.margin}` : cfg.margin}, color=${cfg.colorMode}→${report.colorEnabled ? "color" : "mono"})`
     );
     console.log(`Folder     : ${cfg.folder} (sandboxed scope)`);
+    console.log(`Trigger    : ${cfg.watchTrigger} (for \`watch\` / \`send --wait\`)`);
     console.log(`Local dir  : ${cfg.localDir}`);
     console.log(`USB host   : ${opts.usbHost ?? cfg.usbHost}`);
     console.log(`Chrome     : ${report.chrome.ok ? `OK (${report.chrome.path})` : `MISSING — ${report.chrome.error}`}`);
@@ -971,6 +978,7 @@ program
   .addOption(new Option("--color-mode <mode>", "Default color mode").choices([...COLOR_MODE_IDS]))
   .addOption(new Option("--sketch-page <setting>", "Default sketch page").choices(["auto", "true", "false"]))
   .option("--folder <path>", "Scoped folder on reMarkable Cloud (default: /AgentInk)")
+  .option("--trigger <trigger>", 'Default watch/wait send-back trigger: "tag:<name>" or "star" (default: tag:agent)')
   .addOption(new Option("--transport <kind>", "Default transport").choices([...TRANSPORT_IDS]))
   .option("--local-dir <dir>", "Base directory for local folder transport")
   .option("--usb-host <url>", "USB web interface URL (default: http://10.11.99.1)")
@@ -986,6 +994,7 @@ program
       colorMode?: string;
       sketchPage?: string;
       folder?: string;
+      trigger?: string;
       transport?: string;
       localDir?: string;
       usbHost?: string;
@@ -1005,6 +1014,9 @@ program
       }
       if (opts.folder) {
         updates.folder = normalizeFolderPath(opts.folder);
+      }
+      if (opts.trigger) {
+        updates.watchTrigger = formatWatchTrigger(parseWatchTrigger(opts.trigger));
       }
       if (opts.layout) {
         updates.layout = opts.layout as LayoutSetting;

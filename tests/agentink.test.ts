@@ -798,6 +798,7 @@ describe("watch and send --wait triggers", () => {
   }
 
   it("parses and matches star and tag triggers (including page tags)", () => {
+    expect(parseWatchTrigger()).toEqual({ kind: "tag", tag: "agent" });
     expect(parseWatchTrigger("star")).toEqual({ kind: "star" });
     expect(parseWatchTrigger("FAVORITE")).toEqual({ kind: "star" });
     expect(parseWatchTrigger("tag:send-back")).toEqual({ kind: "tag", tag: "send-back" });
@@ -946,18 +947,20 @@ describe("watch and send --wait triggers", () => {
     });
   });
 
-  it("waitForDocument targets only the sent document and times out cleanly when unstarred", async () => {
+  it("waitForDocument defaults to tag:agent, respects config.watchTrigger, and targets only the sent doc", async () => {
     await withTempConfigDir(async () => {
       const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), "agentink-wait-"));
       try {
+        expect(loadConfig().watchTrigger).toBe("tag:agent");
+
         const mock = createMockWatchBackend([
           {
             id: "other-doc",
             hash: "h-other",
-            name: "Other Starred Doc",
+            name: "Other Tagged Doc",
             folder: "/AgentInk",
             pinned: true,
-            tags: [],
+            tags: ["agent"],
             pageTags: [],
             fileType: "pdf",
           },
@@ -973,7 +976,7 @@ describe("watch and send --wait triggers", () => {
           },
         ]);
 
-        // 1) Times out if target stays unstarred (even though other-doc IS starred)
+        // 1) Times out if target stays untagged (even though other-doc HAS tag "agent")
         await expect(
           waitForDocument({
             docId: "target-doc",
@@ -988,8 +991,32 @@ describe("watch and send --wait triggers", () => {
         ).rejects.toThrow(/Timed out/);
         expect(mock.pullCalls).toHaveLength(0);
 
-        // 2) Succeeds the moment target-doc is starred on tablet
+        // 2) Succeeds the moment target-doc is tagged "agent" (default trigger)
         const waitPromise = waitForDocument({
+          docId: "target-doc",
+          docName: "My Proposal",
+          folder: "/AgentInk",
+          outputDir: tmpOut,
+          renderPngs: false,
+          pollIntervalMs: 0,
+          backend: mock.backend,
+        });
+
+        await new Promise((r) => setTimeout(r, 30));
+        mock.docs[1].tags = ["agent"];
+        mock.pushSyncEvent({ sourceDeviceId: "tablet", isSelf: false });
+
+        const result = await waitPromise;
+        expect(result.trigger).toBe("tag:agent");
+        expect(result.pull.document.id).toBe("target-doc");
+        expect(result.acknowledged).toBe(true);
+        expect(mock.docs[1].tags).toEqual([]);
+        expect(mock.docs[0].tags).toEqual(["agent"]); // Untouched!
+
+        // 3) Respects configured watchTrigger = "star" when trigger arg is omitted
+        saveConfig({ watchTrigger: "star" });
+        mock.docs[1].hash = "h-target-2";
+        const waitStarPromise = waitForDocument({
           docId: "target-doc",
           docName: "My Proposal",
           folder: "/AgentInk",
@@ -1003,11 +1030,10 @@ describe("watch and send --wait triggers", () => {
         mock.docs[1].pinned = true;
         mock.pushSyncEvent({ sourceDeviceId: "tablet", isSelf: false });
 
-        const result = await waitPromise;
-        expect(result.pull.document.id).toBe("target-doc");
-        expect(result.acknowledged).toBe(true);
+        const starResult = await waitStarPromise;
+        expect(starResult.trigger).toBe("star");
+        expect(starResult.acknowledged).toBe(true);
         expect(mock.docs[1].pinned).toBe(false);
-        expect(mock.docs[0].pinned).toBe(true); // Untouched!
       } finally {
         fs.rmSync(tmpOut, { recursive: true, force: true });
       }
@@ -1042,9 +1068,9 @@ describe("watch and send --wait triggers", () => {
           backend: mock.backend,
         });
 
-        // Star while listener is recovering during backoff
+        // Tag while listener is recovering during backoff
         setTimeout(() => {
-          mock.docs[0].pinned = true;
+          mock.docs[0].pageTags = ["agent"];
         }, 100);
 
         const ev = await waitPromise;

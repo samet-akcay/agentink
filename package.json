@@ -1,6 +1,6 @@
 {
   "name": "agentink",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "E-ink Markdown-to-PDF toolkit & paper-in-the-loop design review CLI for reMarkable and AI coding agents.",
   "type": "module",
   "bin": {

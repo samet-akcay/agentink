@@ -44,6 +44,8 @@ export interface AgentInkConfig {
   localDir: string;
   /** Base URL of reMarkable's USB web interface (used by the "usb" transport) */
   usbHost: string;
+  /** Default send-back trigger for `watch` and `send --wait` ("tag:<name>" or "star") */
+  watchTrigger: string;
   /** Append blank dotted sketch page ("auto" uses theme default) */
   appendSketchPage: SketchPageSetting;
 }
@@ -60,6 +62,7 @@ export const DEFAULT_CONFIG: AgentInkConfig = {
   colorMode: "auto",
   localDir: path.join(os.homedir(), "AgentInk"),
   usbHost: "http://10.11.99.1",
+  watchTrigger: "tag:agent",
   appendSketchPage: "auto",
 };
 

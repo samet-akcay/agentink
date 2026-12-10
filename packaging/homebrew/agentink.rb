@@ -1,7 +1,7 @@
 class Agentink < Formula
   desc "E-ink Markdown-to-PDF toolkit & paper-in-the-loop review CLI for reMarkable"
   homepage "https://github.com/samet-akcay/agentink"
-  url "https://registry.npmjs.org/agentink/-/agentink-0.5.0.tgz"
+  url "https://registry.npmjs.org/agentink/-/agentink-0.5.1.tgz"
   sha256 "REPLACE_WITH_NPM_TARBALL_SHA256"
   license "MIT"
 

@@ -78,7 +78,7 @@ _agentink() {
     'pdf:Alias for render'
     'send:Render Markdown or push a PDF to your tablet'
     'pull:Pull an annotated packet back and export ink + PNGs'
-    'watch:Watch /AgentInk for Star (★) or Tag triggers and auto-pull'
+    'watch:Watch /AgentInk for "agent" tag or Star (★) triggers and auto-pull'
     'list:List review packets inside the scoped folder'
     'ls:Alias for list'
     'themes:List built-in PDF styling themes'
@@ -166,7 +166,7 @@ _agentink() {
             '--save-pdf[Save a local copy of rendered PDF]:file:_files' \\
             '--dry-run[Render and validate without uploading]' \\
             '--wait[Wait for tablet send-back trigger and auto-pull]' \\
-            '--on[Send-back trigger]:trigger:(star tag\\:send-back tag\\:ready)' \\
+            '--on[Send-back trigger]:trigger:(tag\\:agent tag\\:ready tag\\:send-back star)' \\
             '--wait-out[Output directory for --wait]:dir:_files -/' \\
             '--timeout[Wait timeout in seconds]:seconds:' \\
             '--archive-folder[Move document to scoped folder after pulling]:folder:' \\
@@ -181,7 +181,7 @@ _agentink() {
           ;;
         watch)
           _arguments \\
-            '--on[Send-back trigger]:trigger:(star tag\\:send-back tag\\:ready)' \\
+            '--on[Send-back trigger]:trigger:(tag\\:agent tag\\:ready tag\\:send-back star)' \\
             '(-o --out)'{-o,--out}'[Base output directory]:dir:_files -/' \\
             '--folder[Override scoped folder]:folder:' \\
             '--archive-folder[Move pulled documents into scoped folder]:folder:' \\
@@ -232,6 +232,7 @@ _agentink() {
             '--color-mode[Default color mode]:mode:(${colorModes})' \\
             '--sketch-page[Default sketch page]:setting:(auto true false)' \\
             '--folder[Scoped folder]:folder:' \\
+            '--trigger[Default watch/wait trigger]:trigger:(tag\\:agent tag\\:ready star)' \\
             '--transport[Default transport]:transport:(${transports})' \\
             '--local-dir[Local folder base directory]:dir:_files -/' \\
             '--usb-host[USB web interface URL]:url:' \\
@@ -361,8 +362,8 @@ _agentink_completions() {
       COMPREPLY=( $(compgen -d -- "$cur") )
       return 0
       ;;
-    --on)
-      COMPREPLY=( $(compgen -W "star tag:send-back tag:ready" -- "$cur") )
+    --on|--trigger)
+      COMPREPLY=( $(compgen -W "tag:agent tag:ready tag:send-back star" -- "$cur") )
       return 0
       ;;
   esac
@@ -385,7 +386,7 @@ _agentink_completions() {
         COMPREPLY=( $(compgen -W "--folder --transport --local-dir --usb-host --json -h --help" -- "$cur") )
         ;;
       config)
-        COMPREPLY=( $(compgen -W "--theme --device --layout --font --font-size --margin --color-mode --sketch-page --folder --transport --local-dir --usb-host --reset -h --help" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--theme --device --layout --font --font-size --margin --color-mode --sketch-page --folder --trigger --transport --local-dir --usb-host --reset -h --help" -- "$cur") )
         ;;
       status|doctor)
         COMPREPLY=( $(compgen -W "--usb-host --json -h --help" -- "$cur") )
@@ -439,7 +440,7 @@ complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a render -
 complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a pdf -d "Alias for render"
 complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a send -d "Render Markdown or push PDF to tablet"
 complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a pull -d "Pull annotated packet back and export ink + PNGs"
-complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a watch -d "Watch /AgentInk for Star (★) or Tag triggers and auto-pull"
+complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a watch -d "Watch /AgentInk for agent tag or Star (★) triggers and auto-pull"
 complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a list -d "List review packets in scoped folder"
 complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a ls -d "Alias for list"
 complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a themes -d "List built-in PDF styling themes"
@@ -495,7 +496,7 @@ complete -c agentink -n "__fish_seen_subcommand_from send" -l replace -d "Replac
 complete -c agentink -n "__fish_seen_subcommand_from send" -l save-pdf -r -F -d "Save local PDF copy"
 complete -c agentink -n "__fish_seen_subcommand_from send" -l dry-run -d "Validate without uploading"
 complete -c agentink -n "__fish_seen_subcommand_from send" -l wait -d "Wait for tablet send-back trigger and auto-pull"
-complete -c agentink -n "__fish_seen_subcommand_from send" -l on -r -f -a "star tag:send-back tag:ready" -d "Send-back trigger"
+complete -c agentink -n "__fish_seen_subcommand_from send" -l on -r -f -a "tag:agent tag:ready tag:send-back star" -d "Send-back trigger"
 complete -c agentink -n "__fish_seen_subcommand_from send" -l wait-out -r -a "(__fish_complete_directories)" -d "Output directory for --wait"
 complete -c agentink -n "__fish_seen_subcommand_from send" -l timeout -r -d "Wait timeout in seconds"
 complete -c agentink -n "__fish_seen_subcommand_from send" -l archive-folder -r -d "Move doc to folder after pulling"
@@ -506,7 +507,7 @@ complete -c agentink -n "__fish_seen_subcommand_from send" -l dpi -r -d "PNG DPI
 complete -c agentink -n "__fish_seen_subcommand_from send" -l no-png -d "Skip PNG export for --wait"
 
 # watch
-complete -c agentink -n "__fish_seen_subcommand_from watch" -l on -r -f -a "star tag:send-back tag:ready" -d "Send-back trigger"
+complete -c agentink -n "__fish_seen_subcommand_from watch" -l on -r -f -a "tag:agent tag:ready tag:send-back star" -d "Send-back trigger"
 complete -c agentink -n "__fish_seen_subcommand_from watch" -s o -l out -r -a "(__fish_complete_directories)" -d "Base output directory"
 complete -c agentink -n "__fish_seen_subcommand_from watch" -l folder -r -d "Scoped folder"
 complete -c agentink -n "__fish_seen_subcommand_from watch" -l archive-folder -r -d "Move pulled docs to folder"
@@ -553,6 +554,7 @@ complete -c agentink -n "__fish_seen_subcommand_from config" -l margin -r -f -a 
 complete -c agentink -n "__fish_seen_subcommand_from config" -l color-mode -r -f -a "${COLOR_MODE_LIST.join(" ")}" -d "Default color mode"
 complete -c agentink -n "__fish_seen_subcommand_from config" -l sketch-page -r -f -a "auto true false" -d "Default sketch page"
 complete -c agentink -n "__fish_seen_subcommand_from config" -l folder -r -d "Scoped folder"
+complete -c agentink -n "__fish_seen_subcommand_from config" -l trigger -r -f -a "tag:agent tag:ready star" -d "Default send-back trigger"
 complete -c agentink -n "__fish_seen_subcommand_from config" -l transport -r -f -a "${TRANSPORT_LIST.join(" ")}" -d "Default transport"
 complete -c agentink -n "__fish_seen_subcommand_from config" -l local-dir -r -a "(__fish_complete_directories)" -d "Local directory"
 complete -c agentink -n "__fish_seen_subcommand_from config" -l usb-host -r -d "USB web interface URL"

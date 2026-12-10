@@ -16,8 +16,8 @@ import { slugifyFilename } from "./render.js";
 const execFileAsync = promisify(execFile);
 
 export function parseWatchTrigger(raw?: string): WatchTrigger {
-  const input = (raw ?? "star").trim();
-  if (!input) return { kind: "star" };
+  const input = (raw ?? "tag:agent").trim();
+  if (!input) return { kind: "tag", tag: "agent" };
 
   const lower = input.toLowerCase();
   if (lower === "star" || lower === "favorite" || lower === "pin") {
@@ -27,13 +27,13 @@ export function parseWatchTrigger(raw?: string): WatchTrigger {
   if (lower.startsWith("tag:")) {
     const tag = input.slice(4).trim();
     if (!tag) {
-      throw new Error('Tag trigger requires a non-empty tag name, e.g. "--on tag:send-back".');
+      throw new Error('Tag trigger requires a non-empty tag name, e.g. "--on tag:agent".');
     }
     return { kind: "tag", tag };
   }
 
   throw new Error(
-    `Invalid trigger "${raw}". Use "star" or "tag:<name>" (e.g. "tag:send-back").`
+    `Invalid trigger "${raw}". Use "tag:<name>" (e.g. "tag:agent") or "star".`
   );
 }
 
@@ -202,9 +202,11 @@ export async function watchDocuments(
     ? normalizeFolderPath(options.archiveFolder)
     : undefined;
   const trigger =
-    typeof options.trigger === "string" || options.trigger === undefined
-      ? parseWatchTrigger(options.trigger)
-      : options.trigger;
+    options.trigger === undefined
+      ? parseWatchTrigger(cfg.watchTrigger)
+      : typeof options.trigger === "string"
+        ? parseWatchTrigger(options.trigger)
+        : options.trigger;
 
   const backend = options.backend ?? new RemarkableCloudTransport();
   const baseOutDir = path.resolve(options.outputDir ?? "./.agentink-review");

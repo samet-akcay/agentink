@@ -12,9 +12,9 @@ Markdown → tablet-calibrated PDF → reMarkable → stylus redlines → back t
 ![Node ≥ 22](https://img.shields.io/badge/node-%E2%89%A522-339933?logo=node.js&logoColor=white)
 
 <!-- HERO: replace this GIF with the real tablet video once recorded (see docs/demo/README.md) -->
-<img src="docs/assets/agentink-loop.gif" alt="agentink send pushes an RFC to a reMarkable Paper Pro, the page is marked up with a stylus, and agentink pull brings the handwritten redlines back into the repo" width="860" />
+<img src="docs/assets/agentink-loop.gif" alt="agentink send --wait pushes an RFC to a reMarkable Paper Pro; the page is marked up with a stylus, tapping the star sends it back, and the terminal pulls the handwritten redlines automatically" width="860" />
 
-<sub>Real CLI output · real redlines from a reMarkable Paper Pro</sub>
+<sub>Animated walkthrough · terminal text from agentink v0.5.0 · real redlines from a reMarkable Paper Pro</sub>
 
 </div>
 
@@ -28,7 +28,7 @@ AI agents write a lot of plans, RFCs and specs, and long documents on a laptop s
 flowchart LR
   A["spec.md<br/>(you or your agent)"] -->|agentink send| B["Styled PDF<br/>on your tablet"]
   B -->|stylus| C["Redlines<br/>& margin notes"]
-  C -->|agentink pull| D["Annotated PDF + PNGs<br/>in your repo"]
+  C -->|"tap ★ on the tablet"| D["Annotated PDF + PNGs<br/>in your repo"]
   D -->|SKILL.md| E["Agent digests,<br/>confirms, revises"]
   E -.-> A
 ```
@@ -86,22 +86,20 @@ agentink config --transport usb                                 # USB-C, fully o
 agentink config --transport local --local-dir ~/Dropbox         # any synced folder: iPad, Boox, Supernote, print
 ```
 
-**2. Send, mark up, pull.**
+**2. Send, mark up, tag `agent`.**
 
 ```bash
-agentink send docs/design-proposal.md      # render + push to /AgentInk
-#   … review on the tablet …
-agentink pull --latest --open              # ink composited → PDF + page PNGs
+agentink send docs/design-proposal.md --wait --open   # push, then wait…
+#   … review on the tablet, then add tag "agent" …    # → pulled automatically: PDF + page PNGs
 ```
 
-Or use **★ Star on your reMarkable** as a 1-tap "Send back" button (stock firmware, zero tablet mods):
+The `agent` tag (inside any open document or page) is your 1-tap "send back" button: stock firmware, no tablet mods. Once the pull is done, AgentInk clears the tag as a delivery receipt on your tablet. Prefer Star (★) or another tag? Pass `--on star` or set it permanently with `agentink config --trigger star`. To pick up anything tagged while you're away, keep a watcher running:
 
 ```bash
-agentink send docs/design-proposal.md --wait --open   # pushes, then auto-pulls when you Star ★ it
-agentink watch --notify                               # background watcher for any starred doc in /AgentInk
+agentink watch --notify                               # auto-pull every doc tagged "agent" in /AgentInk
 ```
 
-Once pulled, AgentInk automatically unstars the document so the disappearing ★ acts as a delivery receipt on your tablet. Prefer tags over Star? Pass `--on tag:send-back`.
+> **Tag / ★ send-back needs the reMarkable Cloud transport.** On USB or a local folder, pull manually after reviewing: `agentink pull --latest --open`.
 
 **3. Hand it to your agent.**
 
