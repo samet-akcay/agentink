@@ -58,14 +58,25 @@ jobs:
           VERSION="${TAG_VERSION#v}"
           TARBALL_URL="https://registry.npmjs.org/agentink/-/agentink-${VERSION}.tgz"
 
-          for i in 1 2 3 4 5; do
+          DOWNLOADED=0
+          for i in $(seq 1 36); do
             if curl -fsSL "$TARBALL_URL" -o /tmp/agentink.tgz; then
+              DOWNLOADED=1
               break
             fi
             sleep 5
           done
 
+          if [ "$DOWNLOADED" -ne 1 ] || [ ! -s /tmp/agentink.tgz ]; then
+            echo "Tarball $TARBALL_URL was not available yet (may be staged on npmjs.com)."
+            exit 1
+          fi
+
           SHA256="$(sha256sum /tmp/agentink.tgz | awk '{print $1}')"
+          if [ -z "$SHA256" ]; then
+            echo "Failed to compute SHA256 for /tmp/agentink.tgz"
+            exit 1
+          fi
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/samet-akcay/homebrew-tap.git" /tmp/homebrew-tap
           mkdir -p /tmp/homebrew-tap/Formula
 

@@ -4,7 +4,7 @@
   "description": "E-ink Markdown-to-PDF toolkit & paper-in-the-loop design review CLI for reMarkable and AI coding agents.",
   "type": "module",
   "bin": {
-    "agentink": "./dist/cli.js"
+    "agentink": "dist/cli.js"
   },
   "exports": {
     ".": "./dist/index.js"
@@ -40,7 +40,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/samet-akcay/agentink.git"
+    "url": "git+https://github.com/samet-akcay/agentink.git"
   },
   "homepage": "https://github.com/samet-akcay/agentink#readme",
   "bugs": {
