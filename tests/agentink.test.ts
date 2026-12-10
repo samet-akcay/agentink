@@ -20,11 +20,22 @@ import {
 import {
   getCachedDocumentNames,
   listDocuments,
+  matchesWatchTrigger,
+  parseWatchTrigger,
   pullDocument,
   recordCachedDocuments,
   renderMarkdownDocument,
   sendDocument,
+  waitForDocument,
+  watchDocuments,
 } from "../src/core/index.js";
+import type {
+  CloudWatchBackend,
+  PullResult,
+  WatchableDocument,
+  WatchSyncEvent,
+  WatchTrigger,
+} from "../src/transports/types.js";
 import { findChromeBinary } from "../src/renderer/pdf.js";
 import { getDeviceProfile } from "../src/devices.js";
 import { handleMcpRequest } from "../src/mcp.js";
@@ -672,13 +683,395 @@ describe("reMarkable USB transport", () => {
   });
 });
 
+describe("watch and send --wait triggers", () => {
+  function createMockWatchBackend(initialDocs: WatchableDocument[]) {
+    const docs = initialDocs.map((d) => ({ ...d, tags: [...d.tags], pageTags: [...d.pageTags] }));
+    const ackCalls: Array<{
+      id: string;
+      trigger: WatchTrigger | null;
+      archiveFolder?: string;
+    }> = [];
+    const pullCalls: string[] = [];
+    let resetCalls = 0;
+    let failFirstListen = false;
+
+    const eventQueue: WatchSyncEvent[] = [];
+    let notifyWaiter: (() => void) | null = null;
+
+    const pushSyncEvent = (ev: WatchSyncEvent) => {
+      eventQueue.push(ev);
+      if (notifyWaiter) {
+        const wake = notifyWaiter;
+        notifyWaiter = null;
+        wake();
+      }
+    };
+
+    const backend: CloudWatchBackend = {
+      async listWatchableDocuments(folder) {
+        return docs
+          .filter((d) => d.folder === folder)
+          .map((d) => ({ ...d, tags: [...d.tags], pageTags: [...d.pageTags] }));
+      },
+      async pullByDocument(doc, options): Promise<PullResult> {
+        pullCalls.push(`${doc.id}:${doc.hash}`);
+        fs.mkdirSync(options.outputDir, { recursive: true });
+        const pdfPath = path.join(options.outputDir, `${doc.name}.annotated.pdf`);
+        fs.writeFileSync(pdfPath, "%PDF-1.4\n%mock\n");
+        return {
+          document: {
+            id: doc.id,
+            name: doc.name,
+            folder: doc.folder,
+            lastModified: doc.lastModified,
+            hasAnnotations: true,
+            pinned: doc.pinned,
+            tags: [...doc.tags],
+            source: "cloud",
+          },
+          originalPdfPath: pdfPath,
+          annotatedPdfPath: pdfPath,
+          pngPaths: [],
+          annotatedPageCount: 1,
+          totalPageCount: 2,
+          highlights: [],
+        };
+      },
+      async acknowledgeDocument(doc, trigger, archiveFolder) {
+        ackCalls.push({ id: doc.id, trigger, archiveFolder });
+        const found = docs.find((d) => d.id === doc.id);
+        let acknowledged = false;
+        if (found && trigger?.kind === "star" && found.pinned) {
+          found.pinned = false;
+          acknowledged = true;
+        } else if (found && trigger?.kind === "tag") {
+          const needle = trigger.tag.toLowerCase();
+          const before = found.tags.length + found.pageTags.length;
+          found.tags = found.tags.filter((t) => t.toLowerCase() !== needle);
+          found.pageTags = found.pageTags.filter((t) => t.toLowerCase() !== needle);
+          acknowledged = found.tags.length + found.pageTags.length < before;
+        }
+        if (found && archiveFolder) {
+          found.folder = archiveFolder;
+        }
+        return { acknowledged, archivedTo: archiveFolder };
+      },
+      async *listenSyncEvents(signal) {
+        if (failFirstListen) {
+          failFirstListen = false;
+          throw new Error("session token expired");
+        }
+        while (!signal?.aborted) {
+          if (eventQueue.length > 0) {
+            yield eventQueue.shift()!;
+            continue;
+          }
+          await new Promise<void>((resolve) => {
+            const onAbort = () => {
+              notifyWaiter = null;
+              resolve();
+            };
+            signal?.addEventListener("abort", onAbort, { once: true });
+            notifyWaiter = () => {
+              signal?.removeEventListener("abort", onAbort);
+              resolve();
+            };
+          });
+        }
+      },
+      async resetSession() {
+        resetCalls += 1;
+      },
+    };
+
+    return {
+      backend,
+      docs,
+      ackCalls,
+      pullCalls,
+      pushSyncEvent,
+      getResetCalls: () => resetCalls,
+      setFailFirstListen: (v: boolean) => {
+        failFirstListen = v;
+      },
+    };
+  }
+
+  it("parses and matches star and tag triggers (including page tags)", () => {
+    expect(parseWatchTrigger("star")).toEqual({ kind: "star" });
+    expect(parseWatchTrigger("FAVORITE")).toEqual({ kind: "star" });
+    expect(parseWatchTrigger("tag:send-back")).toEqual({ kind: "tag", tag: "send-back" });
+    expect(() => parseWatchTrigger("tag:")).toThrow(/non-empty/);
+    expect(() => parseWatchTrigger("bogus")).toThrow(/Invalid trigger/);
+
+    const doc: WatchableDocument = {
+      id: "d1",
+      hash: "h1",
+      name: "Spec",
+      folder: "/AgentInk",
+      pinned: true,
+      tags: ["RFC"],
+      pageTags: ["Send-Back"],
+      fileType: "pdf",
+    };
+
+    expect(matchesWatchTrigger(doc, { kind: "star" })).toBe(true);
+    expect(matchesWatchTrigger(doc, { kind: "tag", tag: "rfc" })).toBe(true);
+    expect(matchesWatchTrigger(doc, { kind: "tag", tag: "send-back" })).toBe(true);
+    expect(matchesWatchTrigger(doc, { kind: "tag", tag: "other" })).toBe(false);
+  });
+
+  it("pulls starred docs in --once mode, sends ack + archive receipt, and runs --exec hook", async () => {
+    await withTempConfigDir(async () => {
+      const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), "agentink-watch-once-"));
+      const hookMarker = path.join(tmpOut, "hook-output.txt");
+      try {
+        const mock = createMockWatchBackend([
+          {
+            id: "doc-1",
+            hash: "hash-1",
+            name: "Auth RFC",
+            folder: "/AgentInk",
+            pinned: true,
+            tags: [],
+            pageTags: [],
+            fileType: "pdf",
+          },
+          {
+            id: "doc-2",
+            hash: "hash-2",
+            name: "Unstarred Draft",
+            folder: "/AgentInk",
+            pinned: false,
+            tags: [],
+            pageTags: [],
+            fileType: "pdf",
+          },
+        ]);
+
+        const events = await watchDocuments({
+          folder: "/AgentInk",
+          trigger: "star",
+          outputDir: tmpOut,
+          archiveFolder: "/AgentInk/Done",
+          once: true,
+          renderPngs: false,
+          execCommand: `printf '%s|%s' "$AGENTINK_DOC_NAME" "$AGENTINK_RESULT_FILE" > "${hookMarker}"`,
+          backend: mock.backend,
+        });
+
+        expect(events).toHaveLength(1);
+        expect(events[0].pull.document.name).toBe("Auth RFC");
+        expect(events[0].acknowledged).toBe(true);
+        expect(events[0].archivedTo).toBe("/AgentInk/Done");
+        expect(fs.existsSync(events[0].resultFile)).toBe(true);
+        expect(mock.docs[0].pinned).toBe(false);
+        expect(mock.docs[0].folder).toBe("/AgentInk/Done");
+        expect(mock.ackCalls).toHaveLength(1);
+
+        const hookContent = fs.readFileSync(hookMarker, "utf8");
+        expect(hookContent).toContain("Auth RFC|");
+        expect(hookContent).toContain(".pull.json");
+      } finally {
+        fs.rmSync(tmpOut, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it("supports live WebSocket sync events, ignores self events, and deduplicates with --no-ack", async () => {
+    await withTempConfigDir(async () => {
+      const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), "agentink-watch-live-"));
+      try {
+        const mock = createMockWatchBackend([
+          {
+            id: "doc-live",
+            hash: "h-v1",
+            name: "Live Spec",
+            folder: "/AgentInk",
+            pinned: false,
+            tags: [],
+            pageTags: [],
+            fileType: "pdf",
+          },
+        ]);
+
+        const controller = new AbortController();
+        const pulledNames: string[] = [];
+
+        const watchPromise = watchDocuments({
+          folder: "/AgentInk",
+          trigger: "tag:ready",
+          outputDir: tmpOut,
+          ack: false,
+          renderPngs: false,
+          pollIntervalMs: 0,
+          signal: controller.signal,
+          backend: mock.backend,
+          onPull: (ev) => {
+            pulledNames.push(`${ev.pull.document.name}:${mock.docs[0].hash}`);
+            if (pulledNames.length === 2) {
+              controller.abort();
+            }
+          },
+        });
+
+        await new Promise((r) => setTimeout(r, 30));
+
+        // Tag document via pageTag and emit a self-device event first (should be ignored)
+        mock.docs[0].pageTags = ["ready"];
+        mock.pushSyncEvent({ sourceDeviceId: "self", isSelf: true });
+        await new Promise((r) => setTimeout(r, 30));
+        expect(pulledNames).toHaveLength(0);
+
+        // Remote device sync event triggers first pull
+        mock.pushSyncEvent({ sourceDeviceId: "tablet", isSelf: false });
+        await new Promise((r) => setTimeout(r, 40));
+        expect(pulledNames).toEqual(["Live Spec:h-v1"]);
+
+        // Another sync with same hash shouldn't duplicate even though ack=false
+        mock.pushSyncEvent({ sourceDeviceId: "tablet", isSelf: false });
+        await new Promise((r) => setTimeout(r, 40));
+        expect(pulledNames).toEqual(["Live Spec:h-v1"]);
+
+        // New edit updates hash -> triggers second pull and stops controller
+        mock.docs[0].hash = "h-v2";
+        mock.pushSyncEvent({ sourceDeviceId: "tablet", isSelf: false });
+
+        const events = await watchPromise;
+        expect(events).toHaveLength(2);
+        expect(mock.ackCalls).toHaveLength(0);
+      } finally {
+        fs.rmSync(tmpOut, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it("waitForDocument targets only the sent document and times out cleanly when unstarred", async () => {
+    await withTempConfigDir(async () => {
+      const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), "agentink-wait-"));
+      try {
+        const mock = createMockWatchBackend([
+          {
+            id: "other-doc",
+            hash: "h-other",
+            name: "Other Starred Doc",
+            folder: "/AgentInk",
+            pinned: true,
+            tags: [],
+            pageTags: [],
+            fileType: "pdf",
+          },
+          {
+            id: "target-doc",
+            hash: "h-target",
+            name: "My Proposal",
+            folder: "/AgentInk",
+            pinned: false,
+            tags: [],
+            pageTags: [],
+            fileType: "pdf",
+          },
+        ]);
+
+        // 1) Times out if target stays unstarred (even though other-doc IS starred)
+        await expect(
+          waitForDocument({
+            docId: "target-doc",
+            docName: "My Proposal",
+            folder: "/AgentInk",
+            outputDir: tmpOut,
+            renderPngs: false,
+            pollIntervalMs: 0,
+            timeoutMs: 80,
+            backend: mock.backend,
+          })
+        ).rejects.toThrow(/Timed out/);
+        expect(mock.pullCalls).toHaveLength(0);
+
+        // 2) Succeeds the moment target-doc is starred on tablet
+        const waitPromise = waitForDocument({
+          docId: "target-doc",
+          docName: "My Proposal",
+          folder: "/AgentInk",
+          outputDir: tmpOut,
+          renderPngs: false,
+          pollIntervalMs: 0,
+          backend: mock.backend,
+        });
+
+        await new Promise((r) => setTimeout(r, 30));
+        mock.docs[1].pinned = true;
+        mock.pushSyncEvent({ sourceDeviceId: "tablet", isSelf: false });
+
+        const result = await waitPromise;
+        expect(result.pull.document.id).toBe("target-doc");
+        expect(result.acknowledged).toBe(true);
+        expect(mock.docs[1].pinned).toBe(false);
+        expect(mock.docs[0].pinned).toBe(true); // Untouched!
+      } finally {
+        fs.rmSync(tmpOut, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it("recovers from listener disconnect by resetting session and scanning again", async () => {
+    await withTempConfigDir(async () => {
+      const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), "agentink-watch-recover-"));
+      try {
+        const mock = createMockWatchBackend([
+          {
+            id: "doc-rec",
+            hash: "h1",
+            name: "Recovered Doc",
+            folder: "/AgentInk",
+            pinned: false,
+            tags: [],
+            pageTags: [],
+            fileType: "pdf",
+          },
+        ]);
+        mock.setFailFirstListen(true);
+
+        const waitPromise = waitForDocument({
+          docId: "doc-rec",
+          docName: "Recovered Doc",
+          folder: "/AgentInk",
+          outputDir: tmpOut,
+          renderPngs: false,
+          pollIntervalMs: 0,
+          backend: mock.backend,
+        });
+
+        // Star while listener is recovering during backoff
+        setTimeout(() => {
+          mock.docs[0].pinned = true;
+        }, 100);
+
+        const ev = await waitPromise;
+        expect(ev.pull.document.name).toBe("Recovered Doc");
+        expect(mock.getResetCalls()).toBeGreaterThanOrEqual(1);
+      } finally {
+        fs.rmSync(tmpOut, { recursive: true, force: true });
+      }
+    });
+  }, 10_000);
+});
+
 describe("CLI smoke checks", () => {
   it("displays grouped help, completion scripts, and lists themes/devices cleanly", () => {
     const help = execFileSync("npx", ["tsx", "src/cli.ts", "-h"], { encoding: "utf8" });
     expect(help).toContain("Documents:");
+    expect(help).toContain("watch");
     expect(help).toContain("Styling & Devices:");
     expect(help).toContain("Setup & Sync:");
     expect(help).toContain("completion");
+
+    const watchHelp = execFileSync("npx", ["tsx", "src/cli.ts", "watch", "-h"], {
+      encoding: "utf8",
+    });
+    expect(watchHelp).toContain("--on <trigger>");
+    expect(watchHelp).toContain("--archive-folder");
+    expect(watchHelp).toContain("--exec <command>");
 
     const themesOut = execFileSync("npx", ["tsx", "src/cli.ts", "themes", "--json"], {
       encoding: "utf8",
@@ -701,6 +1094,7 @@ describe("CLI smoke checks", () => {
       encoding: "utf8",
     });
     expect(zshComp).toContain("#compdef agentink");
+    expect(zshComp).toContain("watch");
   }, 20_000);
 
   it("supports stdin rendering (`agentink render -`) with custom theme", async () => {

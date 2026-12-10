@@ -26,12 +26,17 @@ import {
   type TransportKind,
 } from "./config.js";
 import {
+  describeWatchTriggerAction,
+  formatWatchTrigger,
   getStatus,
   listDocuments,
+  parseWatchTrigger,
   pullDocument,
   renderMarkdownDocument,
   sendDocument,
-  slugifyFilename,
+  waitForDocument,
+  watchDocuments,
+  type WatchPullEvent,
 } from "./core/index.js";
 import { DEVICES, getDeviceProfile, type DeviceId } from "./devices.js";
 import { startMcpStdioServer } from "./mcp.js";
@@ -90,6 +95,65 @@ function parsePositiveNumber(raw: string | undefined, flag: string): number | un
     throw new Error(`Invalid value for ${flag}: "${raw}". Expected a positive number.`);
   }
   return num;
+}
+
+function parseNonNegativeNumber(raw: string | undefined, flag: string): number | undefined {
+  if (raw === undefined) return undefined;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 0) {
+    throw new Error(`Invalid value for ${flag}: "${raw}". Expected a non-negative number.`);
+  }
+  return num;
+}
+
+function createInterruptController(): {
+  controller: AbortController;
+  wasInterrupted: () => boolean;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  let interrupted = false;
+  const handler = () => {
+    interrupted = true;
+    controller.abort();
+  };
+  process.on("SIGINT", handler);
+  process.on("SIGTERM", handler);
+  return {
+    controller,
+    wasInterrupted: () => interrupted,
+    cleanup: () => {
+      process.off("SIGINT", handler);
+      process.off("SIGTERM", handler);
+    },
+  };
+}
+
+function printPullSummary(event: WatchPullEvent): void {
+  const pulled = event.pull;
+  const receiptParts: string[] = [];
+  if (event.acknowledged) {
+    receiptParts.push(event.trigger === "star" ? "unstarred ★" : `cleared ${event.trigger}`);
+  }
+  if (event.archivedTo) {
+    receiptParts.push(`moved → ${event.archivedTo}`);
+  }
+  const receiptNote = receiptParts.length > 0 ? ` (${receiptParts.join(", ")})` : "";
+  console.log(`Pulled "${pulled.document.name}" from ${pulled.document.folder}${receiptNote}`);
+  console.log(`  Annotated pages : ${pulled.annotatedPageCount} / ${pulled.totalPageCount}`);
+  console.log(`  Annotated PDF   : ${pulled.annotatedPdfPath}`);
+  if (pulled.highlights.length > 0) {
+    console.log(`  Text highlights (${pulled.highlights.length}):`);
+    for (const h of pulled.highlights) {
+      console.log(`    [p.${h.page}] "${h.text}"`);
+    }
+  }
+  if (pulled.pngPaths.length > 0) {
+    console.log(`  Page PNGs (${pulled.pngPaths.length}):`);
+    for (const p of pulled.pngPaths) {
+      console.log(`    ${p}`);
+    }
+  }
 }
 
 async function readStdinUtf8(): Promise<string> {
@@ -208,9 +272,10 @@ Examples:
   $ agentink render notes.md --theme editorial -o notes.pdf --open
   $ agentink render spec.md --theme spec --device rm2 --mono
   $ agentink send proposal.md                        # push styled packet to /AgentInk
+  $ agentink send proposal.md --wait                 # push, then auto-pull when starred ★
+  $ agentink watch --notify                          # auto-pull any starred ★ doc in /AgentInk
   $ agentink pull "proposal" --open                  # composite ink + open annotated PDF
   $ agentink pull --latest                           # pull the newest marked-up packet
-  $ cat notes.md | agentink send - --name "Quick Note" --theme editorial
   $ agentink completion zsh --install                # enable Tab autocomplete`
   );
 
@@ -321,14 +386,68 @@ const sendCmd = program
   .addOption(new Option("--save-pdf <path>", "Also save a local copy of the rendered PDF").helpGroup("Transport Options:"))
   .addOption(new Option("--dry-run", "Render and validate without uploading").helpGroup("Transport Options:"))
   .addOption(new Option("--json", "Output JSON").helpGroup("Transport Options:"))
+  .addOption(
+    new Option(
+      "--wait",
+      "Wait for tablet send-back trigger (default: Star ★) and auto-pull annotations"
+    ).helpGroup("Send-Back / Wait Options:")
+  )
+  .addOption(
+    new Option("--on <trigger>", 'Send-back trigger: "star" or "tag:<name>"')
+      .default("star")
+      .helpGroup("Send-Back / Wait Options:")
+  )
+  .addOption(
+    new Option("--wait-out <dir>", "Output directory when --wait pulls annotations")
+      .default("./.agentink-review")
+      .helpGroup("Send-Back / Wait Options:")
+  )
+  .addOption(
+    new Option("--timeout <seconds>", "Optional wait timeout in seconds").helpGroup(
+      "Send-Back / Wait Options:"
+    )
+  )
+  .addOption(
+    new Option(
+      "--archive-folder <path>",
+      "Move document to this scoped folder after --wait pulls it"
+    ).helpGroup("Send-Back / Wait Options:")
+  )
+  .addOption(
+    new Option("--no-ack", "Keep star/tag on the tablet after --wait pulls it").helpGroup(
+      "Send-Back / Wait Options:"
+    )
+  )
+  .addOption(
+    new Option("--open", "Open pulled annotated PDF when --wait completes").helpGroup(
+      "Send-Back / Wait Options:"
+    )
+  )
+  .addOption(
+    new Option("--notify", "Show a desktop notification when --wait receives feedback").helpGroup(
+      "Send-Back / Wait Options:"
+    )
+  )
+  .addOption(
+    new Option("--dpi <number>", "PNG rasterization DPI when --wait pulls")
+      .default("150")
+      .helpGroup("Send-Back / Wait Options:")
+  )
+  .addOption(
+    new Option("--no-png", "Skip PNG rasterization when --wait pulls").helpGroup(
+      "Send-Back / Wait Options:"
+    )
+  )
   .addHelpText(
     "after",
     `
 Examples:
   $ agentink send docs/rfc.md
+  $ agentink send docs/rfc.md --wait                 # star ★ on reMarkable to send back
+  $ agentink send docs/rfc.md --wait --on tag:ready --open
   $ agentink send article.md --theme editorial --device rm2
   $ agentink send proposal.md --replace --save-pdf ./proposal.pdf
-  $ git diff | sed '1i # Diff Review\\n\\n\`\`\`diff' | sed '$a \`\`\`' | agentink send - --name "PR Diff"`
+  $ cat notes.md | agentink send - --name "Quick Note" --theme editorial`
   );
 
 addStyleOptions(sendCmd).action(
@@ -344,8 +463,35 @@ addStyleOptions(sendCmd).action(
       savePdf?: string;
       dryRun?: boolean;
       json?: boolean;
+      wait?: boolean;
+      on?: string;
+      waitOut?: string;
+      timeout?: string;
+      archiveFolder?: string;
+      ack?: boolean;
+      open?: boolean;
+      notify?: boolean;
+      dpi?: string;
+      png?: boolean;
     }
   ) => {
+    const cfg = loadConfig();
+    const resolvedTransport = (opts.transport ?? cfg.transport) as TransportKind;
+    const trigger = opts.wait ? parseWatchTrigger(opts.on) : undefined;
+    const timeoutSec = opts.wait ? parsePositiveNumber(opts.timeout, "--timeout") : undefined;
+
+    if (opts.wait) {
+      if (opts.dryRun) {
+        throw new Error("--wait cannot be combined with --dry-run.");
+      }
+      if (resolvedTransport !== "cloud") {
+        throw new Error(
+          `--wait requires the reMarkable Cloud transport (current transport: "${resolvedTransport}"). ` +
+            "Pass --transport cloud or run `agentink config --transport cloud`."
+        );
+      }
+    }
+
     const isStdin = file === "-";
     const markdown = isStdin ? await readStdinUtf8() : undefined;
     const style = buildStylePayload(opts);
@@ -363,6 +509,62 @@ addStyleOptions(sendCmd).action(
       savePdf: opts.savePdf,
       dryRun: opts.dryRun,
     });
+
+    if (opts.wait && trigger) {
+      if (!opts.json) {
+        console.log(`Sent "${res.name}" to ${res.location}`);
+        console.log(
+          `Waiting for send-back — ${describeWatchTriggerAction(trigger)} (Ctrl+C to cancel)…`
+        );
+      }
+
+      const interrupt = createInterruptController();
+      try {
+        const pulledEvent = await waitForDocument({
+          docId: res.id,
+          docName: res.name,
+          folder: res.folder,
+          trigger,
+          outputDir: opts.waitOut ?? "./.agentink-review",
+          renderPngs: opts.png !== false,
+          pngDpi: parsePositiveNumber(opts.dpi, "--dpi") ?? 150,
+          ack: opts.ack !== false,
+          archiveFolder: opts.archiveFolder,
+          timeoutMs: timeoutSec ? timeoutSec * 1000 : undefined,
+          notify: Boolean(opts.notify),
+          signal: interrupt.controller.signal,
+          onStatus: (msg) => {
+            if (!opts.json) console.error(msg);
+          },
+          onError: (err) => {
+            if (!opts.json) console.error(`Warning: ${err.message}`);
+          },
+        });
+
+        if (opts.open) {
+          await openInSystemViewer(pulledEvent.pull.annotatedPdfPath);
+        }
+
+        if (opts.json) {
+          console.log(JSON.stringify({ sent: res, pulled: pulledEvent }, null, 2));
+          return;
+        }
+
+        console.log("");
+        printPullSummary(pulledEvent);
+        return;
+      } catch (err) {
+        if (interrupt.wasInterrupted()) {
+          if (!opts.json) {
+            console.log(`\nStopped waiting. Pull later with: agentink pull "${res.name}"`);
+          }
+          return;
+        }
+        throw err;
+      } finally {
+        interrupt.cleanup();
+      }
+    }
 
     if (opts.json) {
       console.log(JSON.stringify(res, null, 2));
@@ -382,7 +584,7 @@ addStyleOptions(sendCmd).action(
       : "existing PDF";
     console.log(`Sent "${res.name}" to ${res.location}`);
     console.log(`Formatted for ${deviceName} (${styleLabel}, ${(res.bytes / 1024).toFixed(1)} KB).`);
-    console.log(`When you finish marking it up, pull it back with:`);
+    console.log(`When you finish marking it up, Star (★) it with \`agentink watch\` or run:`);
     console.log(`  agentink pull "${res.name}"`);
   }
 );
@@ -466,6 +668,128 @@ Examples:
   );
 
 program
+  .command("watch")
+  .helpGroup("Documents:")
+  .description(
+    "Watch /AgentInk on reMarkable Cloud and auto-pull annotated packets when starred (★) or tagged"
+  )
+  .option("--on <trigger>", 'Send-back trigger: "star" or "tag:<name>"', "star")
+  .option("-o, --out <dir>", "Base output directory for pulled PDFs & PNGs", "./.agentink-review")
+  .option("--folder <path>", "Override scoped folder (default: /AgentInk)")
+  .option(
+    "--archive-folder <path>",
+    "Move pulled documents into this scoped folder (e.g. /AgentInk/Done)"
+  )
+  .option("--no-ack", "Keep star/tag intact after pulling instead of clearing it as a receipt")
+  .option("--once", "Pull all currently triggered documents once and exit")
+  .option("--timeout <seconds>", "Stop watching after N seconds")
+  .option("--poll-interval <seconds>", "Fallback catch-up poll interval in seconds (0 disables)", "60")
+  .option("--dpi <number>", "PNG rasterization DPI", "150")
+  .option("--no-png", "Skip PNG rasterization (output annotated PDF only)")
+  .option("--open", "Open each pulled annotated PDF in your default viewer")
+  .option("--notify", "Show a desktop notification on each pull")
+  .option(
+    "--exec <command>",
+    "Shell command to run on each pull (receives AGENTINK_JSON, AGENTINK_PDF_PATH, AGENTINK_PNG_PATHS, AGENTINK_RESULT_FILE)"
+  )
+  .option("--json", "Output one JSON object per pulled document (NDJSON)")
+  .addHelpText(
+    "after",
+    `
+Examples:
+  $ agentink watch --notify
+  $ agentink watch --on star --out ~/Reviews --archive-folder /AgentInk/Done --notify
+  $ agentink watch --on tag:send-back --open
+  $ agentink watch --once --json
+  $ agentink watch --exec 'echo "Pulled $AGENTINK_DOC_NAME -> $AGENTINK_PDF_PATH"'`
+  )
+  .action(
+    async (opts: {
+      on: string;
+      out: string;
+      folder?: string;
+      archiveFolder?: string;
+      ack?: boolean;
+      once?: boolean;
+      timeout?: string;
+      pollInterval?: string;
+      dpi?: string;
+      png?: boolean;
+      open?: boolean;
+      notify?: boolean;
+      exec?: string;
+      json?: boolean;
+    }) => {
+      const cfg = loadConfig();
+      const folder = normalizeFolderPath(opts.folder ?? cfg.folder);
+      const trigger = parseWatchTrigger(opts.on);
+      const timeoutSec = parsePositiveNumber(opts.timeout, "--timeout");
+      const pollSec = parseNonNegativeNumber(opts.pollInterval, "--poll-interval") ?? 60;
+
+      if (!opts.json) {
+        const mode = opts.once ? "Scanning once" : "Watching";
+        console.log(
+          `${mode} ${folder} for trigger "${formatWatchTrigger(trigger)}" — ${describeWatchTriggerAction(trigger)}.`
+        );
+        if (!opts.once) {
+          console.log(`Saving pulled reviews to: ${path.resolve(opts.out)} (Ctrl+C to stop)`);
+        }
+      }
+
+      const interrupt = createInterruptController();
+      try {
+        const pulledEvents = await watchDocuments({
+          folder,
+          trigger,
+          outputDir: opts.out,
+          perDocSubdir: true,
+          renderPngs: opts.png !== false,
+          pngDpi: parsePositiveNumber(opts.dpi, "--dpi") ?? 150,
+          ack: opts.ack !== false,
+          archiveFolder: opts.archiveFolder,
+          once: Boolean(opts.once),
+          timeoutMs: timeoutSec ? timeoutSec * 1000 : undefined,
+          pollIntervalMs: pollSec * 1000,
+          execCommand: opts.exec,
+          notify: Boolean(opts.notify),
+          signal: interrupt.controller.signal,
+          onPull: async (event) => {
+            if (opts.open) {
+              await openInSystemViewer(event.pull.annotatedPdfPath);
+            }
+            if (opts.json) {
+              console.log(JSON.stringify(event));
+              return;
+            }
+            console.log("");
+            printPullSummary(event);
+          },
+          onStatus: (msg) => {
+            if (!opts.json) console.error(msg);
+          },
+          onError: (err) => {
+            console.error(`Warning: ${err.message}`);
+          },
+        });
+
+        if (opts.once && !opts.json && pulledEvents.length === 0) {
+          console.log(
+            `No documents matching trigger "${formatWatchTrigger(trigger)}" in ${folder}.`
+          );
+        }
+      } catch (err) {
+        if (interrupt.wasInterrupted()) {
+          if (!opts.json) console.log("\nStopped watching.");
+          return;
+        }
+        throw err;
+      } finally {
+        interrupt.cleanup();
+      }
+    }
+  );
+
+program
   .command("list")
   .alias("ls")
   .helpGroup("Documents:")
@@ -507,8 +831,10 @@ program
         return;
       }
       for (const doc of res.documents) {
+        const star = doc.pinned ? " ★" : "";
+        const tagStr = doc.tags && doc.tags.length > 0 ? ` [${doc.tags.join(", ")}]` : "";
         const mod = doc.lastModified ? ` · ${doc.lastModified.slice(0, 16).replace("T", " ")}` : "";
-        console.log(`  • ${doc.name}${mod}`);
+        console.log(`  • ${doc.name}${star}${tagStr}${mod}`);
       }
     }
   );

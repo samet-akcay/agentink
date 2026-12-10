@@ -5,9 +5,10 @@ Every command supports `-h`. Commands that produce data also accept `--json`, wh
 | Command | Purpose |
 | :--- | :--- |
 | `agentink render <file\|->` (alias `pdf`) | Render Markdown (or stdin) to a styled PDF locally |
-| `agentink send <file\|->` | Render Markdown, or take an existing PDF, and push it to your tablet / sync folder |
+| `agentink send <file\|->` | Render Markdown, or take an existing PDF, and push it to your tablet / sync folder (`--wait` auto-pulls on ★) |
 | `agentink pull [query]` | Pull an annotated packet, composite ink + highlights, export page PNGs |
-| `agentink list` (`ls`) | List packets in the scoped `/AgentInk` folder |
+| `agentink watch` | Watch `/AgentInk` on reMarkable Cloud and auto-pull when starred ★ or tagged |
+| `agentink list` (`ls`) | List packets in the scoped `/AgentInk` folder (shows `★` and tags) |
 | `agentink themes` | List built-in themes and their defaults |
 | `agentink devices` | List tablet and paper profiles |
 | `agentink login <code>` | Pair with reMarkable Cloud |
@@ -26,10 +27,11 @@ agentink render <file|-> [-o out.pdf] [--open] [--png-dir dir] [--dpi 150] [styl
 ## `send`
 
 ```bash
-agentink send <file|-> [--name "Title on tablet"] [--replace] [--save-pdf copy.pdf] [--dry-run] [styling…]
+agentink send <file|-> [--name "Title on tablet"] [--replace] [--save-pdf copy.pdf] [--dry-run] [--wait] [styling…]
 ```
 
 - `--replace` overwrites a packet with the same name. Without it, a name clash is an error.
+- `--wait` stays connected to reMarkable Cloud (`SyncComplete` WebSocket) and automatically pulls the annotated PDF + PNGs as soon as you **Star (★)** the document on your tablet (or tag it with `--on tag:<name>`). Also accepts `--wait-out <dir>`, `--timeout <sec>`, `--archive-folder <path>`, `--no-ack`, `--open`, `--notify`, `--dpi`, `--no-png`.
 - `--folder`, `--transport`, `--local-dir`, `--usb-host` override the configured transport for one call.
 - Pipe anything in. For example, review a diff on paper:
 
@@ -45,6 +47,22 @@ agentink pull --latest
 ```
 
 Writes `<name>.annotated.pdf` plus `<name>-page-N.png` into the output directory (default `./.agentink-review`). With `--json`, also returns `annotatedPageCount`, `totalPageCount` and any text `highlights`.
+
+## `watch`
+
+```bash
+agentink watch [--on star|tag:<name>] [-o ./.agentink-review] [--archive-folder /AgentInk/Done] [--notify] [--open] [--exec <cmd>]
+agentink watch --once
+```
+
+Watches your scoped `/AgentInk` folder over reMarkable Cloud's real-time WebSocket (with catch-up on startup and periodic fallback polling for laptop sleep/wake):
+
+- `--on star` *(default)* triggers when you Star (★) a document in `/AgentInk`; `--on tag:send-back` triggers on a document tag or page tag.
+- Clears the star/tag after pulling as a visual receipt on the tablet (pass `--no-ack` to leave it intact).
+- `--archive-folder <path>` optionally moves pulled documents into a folder such as `/AgentInk/Done`.
+- `--once` pulls every currently triggered document once and exits (useful for catching up after offline review).
+- `--exec <cmd>` runs a shell command on every pull with `AGENTINK_DOC_NAME`, `AGENTINK_PDF_PATH`, `AGENTINK_PNG_PATHS`, `AGENTINK_PNG_PATHS_JSON`, `AGENTINK_RESULT_FILE`, and `AGENTINK_JSON` in the environment.
+- `--json` emits one JSON object per pull (NDJSON) for piping into scripts or agents.
 
 ## Styling flags (`render` and `send`)
 

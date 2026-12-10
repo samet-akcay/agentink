@@ -12,7 +12,8 @@ Use AgentInk whenever the user wants to read or review Markdown/PDF documents on
 Prefer the `agentink` CLI directly via your shell tool (pass `--json` for structured paths and metadata):
 
 - **Render locally:** `agentink render <file.md> [--theme review|spec|editorial|minimal] -o <out.pdf> --json`
-- **Send to tablet:** `agentink send <file.md|pdf> [--name "..."] [--theme ...] --json` (supports `-` to read Markdown from stdin)
+- **Send to tablet:** `agentink send <file.md|pdf> [--name "..."] [--theme ...] --json` (supports `-` to read Markdown from stdin; add `--wait` to automatically pull when the user stars ★ the doc on reMarkable)
+- **Watch for Star (★) / Tag send-back:** `agentink watch [--on star|tag:<name>] [--once] --out ./.agentink-review --json`
 - **List documents:** `agentink list --json`
 - **Pull annotations back:** `agentink pull "<query>" --out ./.agentink-review --json` (or `agentink pull --latest --out ./.agentink-review --json`)
 - **Check setup / connectivity:** `agentink status --json`
@@ -50,8 +51,8 @@ When writing a design proposal or RFC for review (`--theme review`):
   `agentink render <file.md> --theme <theme> -o <out.pdf> --json`
 - For sending to the tablet:
   `agentink send <file.md> --name "<Clear Title>" --json`
-  *(Use `--replace` when updating an existing revision, or bump the name like `Auth Redesign v2`.)*
-- Report the exact document name and scoped folder (e.g., `/AgentInk/Auth Redesign`) from the JSON output, and wait for the user to finish marking it up.
+  *(Use `--replace` when updating an existing revision, or bump the name like `Auth Redesign v2`. If the user wants a hands-free "Star to send back" loop during an active session, pass `--wait --wait-out ./.agentink-review --json` so the command automatically pulls once they Star ★ the doc on the tablet.)*
+- Report the exact document name and scoped folder (e.g., `/AgentInk/Auth Redesign`) from the JSON output, and wait for the user to finish marking it up (or Star ★ it to send back).
 
 ## Step 3: Pull & Visually Inspect Every Page
 
@@ -59,7 +60,7 @@ When the user says they finished reviewing (or asks you to check their notes):
 
 1. Run:
    `agentink pull "<name>" --out ./.agentink-review --json`
-   *(Or `agentink pull --latest --out ./.agentink-review --json` when they refer to "my latest notes".)*
+   *(Or `agentink pull --latest --out ./.agentink-review --json`, or `agentink watch --once --out ./.agentink-review --json` if they starred ★ docs on the tablet to queue them for pull.)*
 2. Inspect **every image path** listed in `pngPaths` using your image-reading / `read` tool.
 3. Examine every page carefully, including:
    - The **Verdict checkboxes** on Page 1 (`Approve` / `Revise w/ notes` / `Rethink`).

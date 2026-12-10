@@ -20,3 +20,16 @@ export {
   type SendDocumentResult,
   type StatusReport,
 } from "./service.js";
+export {
+  describeWatchTriggerAction,
+  formatWatchTrigger,
+  matchesWatchTrigger,
+  parseWatchTrigger,
+  runWatchExecHook,
+  sendDesktopNotification,
+  waitForDocument,
+  watchDocuments,
+  type WaitForDocumentOptions,
+  type WatchDocumentsOptions,
+  type WatchPullEvent,
+} from "./watch.js";

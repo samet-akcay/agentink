@@ -78,6 +78,7 @@ _agentink() {
     'pdf:Alias for render'
     'send:Render Markdown or push a PDF to your tablet'
     'pull:Pull an annotated packet back and export ink + PNGs'
+    'watch:Watch /AgentInk for Star (★) or Tag triggers and auto-pull'
     'list:List review packets inside the scoped folder'
     'ls:Alias for list'
     'themes:List built-in PDF styling themes'
@@ -164,9 +165,37 @@ _agentink() {
             '--replace[Replace existing document with same name]' \\
             '--save-pdf[Save a local copy of rendered PDF]:file:_files' \\
             '--dry-run[Render and validate without uploading]' \\
+            '--wait[Wait for tablet send-back trigger and auto-pull]' \\
+            '--on[Send-back trigger]:trigger:(star tag\\:send-back tag\\:ready)' \\
+            '--wait-out[Output directory for --wait]:dir:_files -/' \\
+            '--timeout[Wait timeout in seconds]:seconds:' \\
+            '--archive-folder[Move document to scoped folder after pulling]:folder:' \\
+            '--no-ack[Keep star/tag after pulling]' \\
+            '--open[Open pulled annotated PDF when --wait completes]' \\
+            '--notify[Show desktop notification when --wait receives feedback]' \\
+            '--dpi[PNG rasterization DPI when --wait pulls]:dpi:' \\
+            '--no-png[Skip PNG rasterization when --wait pulls]' \\
             '--json[Output JSON]' \\
             '(-h --help)'{-h,--help}'[Display help]' \\
             '1:input file:_files -g "*.(md|markdown|pdf)"'
+          ;;
+        watch)
+          _arguments \\
+            '--on[Send-back trigger]:trigger:(star tag\\:send-back tag\\:ready)' \\
+            '(-o --out)'{-o,--out}'[Base output directory]:dir:_files -/' \\
+            '--folder[Override scoped folder]:folder:' \\
+            '--archive-folder[Move pulled documents into scoped folder]:folder:' \\
+            '--no-ack[Keep star/tag intact after pulling]' \\
+            '--once[Pull all currently triggered documents once and exit]' \\
+            '--timeout[Stop watching after N seconds]:seconds:' \\
+            '--poll-interval[Fallback catch-up poll interval in seconds]:seconds:' \\
+            '--dpi[PNG rasterization DPI]:dpi:' \\
+            '--no-png[Skip PNG rasterization]' \\
+            '--open[Open each pulled annotated PDF]' \\
+            '--notify[Show desktop notification on each pull]' \\
+            '--exec[Shell command to run on each pull]:command:' \\
+            '--json[Emit one JSON object per pull (NDJSON)]' \\
+            '(-h --help)'{-h,--help}'[Display help]'
           ;;
         pull)
           _arguments \\
@@ -256,7 +285,7 @@ fi
 
 export function generateBashCompletion(): string {
   const topCmds =
-    "render pdf send pull list ls themes devices login status doctor config setup completion mcp help";
+    "render pdf send pull watch list ls themes devices login status doctor config setup completion mcp help";
   const devices = DEVICE_LIST.join(" ");
   const themes = THEME_LIST.join(" ");
   const transports = TRANSPORT_LIST.join(" ");
@@ -328,8 +357,12 @@ _agentink_completions() {
       COMPREPLY=( $(compgen -f -- "$cur") )
       return 0
       ;;
-    --png-dir|--local-dir|--project)
+    --png-dir|--local-dir|--project|--wait-out)
       COMPREPLY=( $(compgen -d -- "$cur") )
+      return 0
+      ;;
+    --on)
+      COMPREPLY=( $(compgen -W "star tag:send-back tag:ready" -- "$cur") )
       return 0
       ;;
   esac
@@ -340,7 +373,10 @@ _agentink_completions() {
         COMPREPLY=( $(compgen -W "-o --out --title --theme --device --layout --font --font-size --margin --color-mode --color --mono --header --no-header --section-numbers --no-section-numbers --page-numbers --no-page-numbers --sketch-page --no-sketch-page --css --open --png-dir --dpi --json -h --help" -- "$cur") )
         ;;
       send)
-        COMPREPLY=( $(compgen -W "--name --title --theme --device --layout --font --font-size --margin --color-mode --color --mono --header --no-header --section-numbers --no-section-numbers --page-numbers --no-page-numbers --sketch-page --no-sketch-page --css --folder --transport --local-dir --usb-host --replace --save-pdf --dry-run --json -h --help" -- "$cur") )
+        COMPREPLY=( $(compgen -W "--name --title --theme --device --layout --font --font-size --margin --color-mode --color --mono --header --no-header --section-numbers --no-section-numbers --page-numbers --no-page-numbers --sketch-page --no-sketch-page --css --folder --transport --local-dir --usb-host --replace --save-pdf --dry-run --wait --on --wait-out --timeout --archive-folder --no-ack --open --notify --dpi --no-png --json -h --help" -- "$cur") )
+        ;;
+      watch)
+        COMPREPLY=( $(compgen -W "--on -o --out --folder --archive-folder --no-ack --once --timeout --poll-interval --dpi --no-png --open --notify --exec --json -h --help" -- "$cur") )
         ;;
       pull)
         COMPREPLY=( $(compgen -W "--latest -o --out --open --folder --transport --local-dir --usb-host --dpi --no-png --json -h --help" -- "$cur") )
@@ -392,7 +428,7 @@ complete -F _agentink_completions agentink
 
 export function generateFishCompletion(): string {
   const subcmds =
-    "render pdf send pull list ls themes devices login status doctor config setup completion mcp help";
+    "render pdf send pull watch list ls themes devices login status doctor config setup completion mcp help";
 
   return `# fish completion for agentink
 
@@ -403,6 +439,7 @@ complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a render -
 complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a pdf -d "Alias for render"
 complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a send -d "Render Markdown or push PDF to tablet"
 complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a pull -d "Pull annotated packet back and export ink + PNGs"
+complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a watch -d "Watch /AgentInk for Star (★) or Tag triggers and auto-pull"
 complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a list -d "List review packets in scoped folder"
 complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a ls -d "Alias for list"
 complete -c agentink -n "not __fish_seen_subcommand_from ${subcmds}" -a themes -d "List built-in PDF styling themes"
@@ -457,6 +494,32 @@ complete -c agentink -n "__fish_seen_subcommand_from send" -l usb-host -r -d "US
 complete -c agentink -n "__fish_seen_subcommand_from send" -l replace -d "Replace existing doc"
 complete -c agentink -n "__fish_seen_subcommand_from send" -l save-pdf -r -F -d "Save local PDF copy"
 complete -c agentink -n "__fish_seen_subcommand_from send" -l dry-run -d "Validate without uploading"
+complete -c agentink -n "__fish_seen_subcommand_from send" -l wait -d "Wait for tablet send-back trigger and auto-pull"
+complete -c agentink -n "__fish_seen_subcommand_from send" -l on -r -f -a "star tag:send-back tag:ready" -d "Send-back trigger"
+complete -c agentink -n "__fish_seen_subcommand_from send" -l wait-out -r -a "(__fish_complete_directories)" -d "Output directory for --wait"
+complete -c agentink -n "__fish_seen_subcommand_from send" -l timeout -r -d "Wait timeout in seconds"
+complete -c agentink -n "__fish_seen_subcommand_from send" -l archive-folder -r -d "Move doc to folder after pulling"
+complete -c agentink -n "__fish_seen_subcommand_from send" -l no-ack -d "Keep star/tag after pulling"
+complete -c agentink -n "__fish_seen_subcommand_from send" -l open -d "Open pulled PDF when --wait completes"
+complete -c agentink -n "__fish_seen_subcommand_from send" -l notify -d "Show desktop notification on pull"
+complete -c agentink -n "__fish_seen_subcommand_from send" -l dpi -r -d "PNG DPI for --wait"
+complete -c agentink -n "__fish_seen_subcommand_from send" -l no-png -d "Skip PNG export for --wait"
+
+# watch
+complete -c agentink -n "__fish_seen_subcommand_from watch" -l on -r -f -a "star tag:send-back tag:ready" -d "Send-back trigger"
+complete -c agentink -n "__fish_seen_subcommand_from watch" -s o -l out -r -a "(__fish_complete_directories)" -d "Base output directory"
+complete -c agentink -n "__fish_seen_subcommand_from watch" -l folder -r -d "Scoped folder"
+complete -c agentink -n "__fish_seen_subcommand_from watch" -l archive-folder -r -d "Move pulled docs to folder"
+complete -c agentink -n "__fish_seen_subcommand_from watch" -l no-ack -d "Keep star/tag intact"
+complete -c agentink -n "__fish_seen_subcommand_from watch" -l once -d "Pull currently triggered docs once and exit"
+complete -c agentink -n "__fish_seen_subcommand_from watch" -l timeout -r -d "Stop watching after N seconds"
+complete -c agentink -n "__fish_seen_subcommand_from watch" -l poll-interval -r -d "Fallback poll interval in seconds"
+complete -c agentink -n "__fish_seen_subcommand_from watch" -l dpi -r -d "PNG DPI"
+complete -c agentink -n "__fish_seen_subcommand_from watch" -l no-png -d "Skip PNG export"
+complete -c agentink -n "__fish_seen_subcommand_from watch" -l open -d "Open each pulled PDF"
+complete -c agentink -n "__fish_seen_subcommand_from watch" -l notify -d "Show desktop notification on pull"
+complete -c agentink -n "__fish_seen_subcommand_from watch" -l exec -r -d "Shell hook command on each pull"
+complete -c agentink -n "__fish_seen_subcommand_from watch" -l json -d "Emit NDJSON per pull"
 
 # pull
 complete -c agentink -n "__fish_seen_subcommand_from pull" -a "(agentink __complete docs 2>/dev/null)"

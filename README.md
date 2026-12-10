@@ -94,6 +94,15 @@ agentink send docs/design-proposal.md      # render + push to /AgentInk
 agentink pull --latest --open              # ink composited → PDF + page PNGs
 ```
 
+Or use **★ Star on your reMarkable** as a 1-tap "Send back" button (stock firmware, zero tablet mods):
+
+```bash
+agentink send docs/design-proposal.md --wait --open   # pushes, then auto-pulls when you Star ★ it
+agentink watch --notify                               # background watcher for any starred doc in /AgentInk
+```
+
+Once pulled, AgentInk automatically unstars the document so the disappearing ★ acts as a delivery receipt on your tablet. Prefer tags over Star? Pass `--on tag:send-back`.
+
 **3. Hand it to your agent.**
 
 ```bash

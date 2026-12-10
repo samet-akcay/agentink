@@ -59,10 +59,18 @@ export {
   sanitizeDocumentName,
   slugifyFilename,
   createTransport,
+  describeWatchTriggerAction,
+  formatWatchTrigger,
   getStatus,
   listDocuments,
+  matchesWatchTrigger,
+  parseWatchTrigger,
   pullDocument,
+  runWatchExecHook,
+  sendDesktopNotification,
   sendDocument,
+  waitForDocument,
+  watchDocuments,
   type CachedDocumentEntry,
   type ListDocumentsInput,
   type ListDocumentsResult,
@@ -73,6 +81,9 @@ export {
   type SendDocumentInput,
   type SendDocumentResult,
   type StatusReport,
+  type WaitForDocumentOptions,
+  type WatchDocumentsOptions,
+  type WatchPullEvent,
 } from "./core/index.js";
 export {
   COMPLETION_SHELLS,
@@ -101,11 +112,15 @@ export { loginWithCode, RemarkableCloudTransport } from "./transports/cloud.js";
 export { LocalFolderTransport } from "./transports/local.js";
 export { DEFAULT_USB_HOST, RemarkableUsbTransport } from "./transports/usb.js";
 export type {
+  CloudWatchBackend,
   PullOptions,
   PullResult,
   PushOptions,
   PushResult,
   ReviewDocument,
   Transport,
+  WatchableDocument,
+  WatchSyncEvent,
+  WatchTrigger,
 } from "./transports/types.js";
 export { VERSION } from "./version.js";

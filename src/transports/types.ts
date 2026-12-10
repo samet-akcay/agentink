@@ -4,6 +4,8 @@ export interface ReviewDocument {
   folder: string;
   lastModified?: string;
   hasAnnotations?: boolean;
+  pinned?: boolean;
+  tags?: string[];
   source: "cloud" | "local" | "usb";
 }
 
@@ -47,4 +49,43 @@ export interface Transport {
   list(folder: string): Promise<ReviewDocument[]>;
   push(options: PushOptions): Promise<PushResult>;
   pull(options: PullOptions): Promise<PullResult>;
+}
+
+export type WatchTrigger =
+  | { kind: "star" }
+  | { kind: "tag"; tag: string };
+
+export interface WatchableDocument {
+  id: string;
+  hash: string;
+  name: string;
+  folder: string;
+  lastModified?: string;
+  pinned: boolean;
+  tags: string[];
+  pageTags: string[];
+  fileType: string;
+}
+
+export interface WatchSyncEvent {
+  sourceDeviceId?: string;
+  isSelf: boolean;
+}
+
+export interface CloudWatchBackend {
+  listWatchableDocuments(
+    folder: string,
+    options?: { includePageTags?: boolean }
+  ): Promise<WatchableDocument[]>;
+  pullByDocument(
+    doc: WatchableDocument,
+    options: { outputDir: string; renderPngs?: boolean; pngDpi?: number }
+  ): Promise<PullResult>;
+  acknowledgeDocument(
+    doc: WatchableDocument,
+    trigger: WatchTrigger | null,
+    archiveFolder?: string
+  ): Promise<{ acknowledged: boolean; archivedTo?: string }>;
+  listenSyncEvents(signal?: AbortSignal): AsyncIterable<WatchSyncEvent>;
+  resetSession?(): Promise<void>;
 }
